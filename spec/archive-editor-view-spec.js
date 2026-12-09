@@ -83,6 +83,32 @@ describe("ArchiveEditorView", () => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
       expect(archiveEditorView.element.querySelector(".selected")).toBe(null);
     });
+
+    it("keeps context hover on the corresponding full-width archive row", async () => {
+      jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+      await condition(() => archiveEditorView.loaded);
+      const { element, refs } = archiveEditorView;
+      const directory = refs.tree.querySelector(".list-nested-item");
+      const header = directory.querySelector(":scope > .list-item");
+      const file = directory.querySelector(".entry.list-item");
+
+      file.setAttribute("data-context-menu-hover", "");
+      directory.setAttribute("data-context-menu-hover", "");
+      expect(getComputedStyle(file, "::before").content).toBe('""');
+      expect(getComputedStyle(header, "::after").content).toBe("none");
+      file.removeAttribute("data-context-menu-hover");
+
+      header.setAttribute("data-context-menu-hover", "");
+      const highlight = getComputedStyle(header, "::after");
+      expect(highlight.content).toBe('""');
+      expect(highlight.left).toBe("0px");
+      expect(highlight.right).toBe("0px");
+      expect(parseFloat(highlight.width)).toBeNear(element.clientWidth);
+      expect(parseFloat(highlight.top) + element.getBoundingClientRect().top).toBeNear(
+        directory.getBoundingClientRect().top,
+      );
+      expect(getComputedStyle(file, "::before").content).toBe("none");
+    });
   });
 
   describe(".copy()", () => {

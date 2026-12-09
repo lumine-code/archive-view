@@ -13,10 +13,11 @@
 
       .archive-tree {
         padding: 5px;
+        isolation: isolate;
 
         .entry:not(.selected) {
           &.list-item:is(:hover, [data-context-menu-hover])::before,
-          &.list-nested-item:has(> .list-item:is(:hover, [data-context-menu-hover]))::before {
+          &.list-nested-item > .list-item:is(:hover, [data-context-menu-hover])::after {
             content: "";
             position: absolute;
             right: 0;
@@ -25,9 +26,15 @@
             background-color: var(--background-color-highlight);
           }
 
-          &.list-item:is(:hover, [data-context-menu-hover]) > *,
-          &.list-nested-item:has(> .list-item:is(:hover, [data-context-menu-hover])) > .list-item {
+          &.list-item:is(:hover, [data-context-menu-hover]) > * {
             position: relative;
+          }
+
+          /* Paint the folder band behind its label and disclosure glyph.
+             The inline header stays unpositioned so the band spans the pane. */
+          &.list-nested-item > .list-item:is(:hover, [data-context-menu-hover])::after {
+            z-index: -1;
+            pointer-events: none;
           }
         }
       }
