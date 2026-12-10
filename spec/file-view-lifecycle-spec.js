@@ -22,6 +22,14 @@ describe("archive entry lifetime", () => {
     return { promise, resolve, reject };
   };
 
+  function recordExtractionDirectory() {
+    spyOn(temp, "mkdir").and.callFake((_prefix, callback) => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-archive-view-"));
+      directories.push(directory);
+      callback(null, directory);
+    });
+  }
+
   beforeEach(async () => {
     jasmine.useRealClock();
     directories = [];
@@ -38,6 +46,7 @@ describe("archive entry lifetime", () => {
     const file = view?.file;
     view?.destroy();
     if (file) await file.closed;
+    await lumine.workspace.discardEditorWindows();
     await lumine.packages.deactivatePackage("archive-view");
     for (const directory of directories) {
       const target = path.resolve(directory);
@@ -101,11 +110,7 @@ describe("archive entry lifetime", () => {
     spyOn(archive, "readFile").and.callFake((_path, _entry, callback) =>
       callback(null, Buffer.from("old")),
     );
-    spyOn(temp, "mkdir").and.callFake((_prefix, callback) => {
-      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-archive-view-"));
-      directories.push(directory);
-      callback(null, directory);
-    });
+    recordExtractionDirectory();
     const write = deferred();
     spyOn(fs.promises, "writeFile").and.returnValue(write.promise);
     const open = spyOn(lumine.workspace, "open");
@@ -118,6 +123,104 @@ describe("archive entry lifetime", () => {
     expect(open).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
     expect(fs.existsSync(directories[0])).toBe(false);
+  });
+
+  it("opens extracted data beside the archive after focus returns to the main window", async () => {
+    const workspace = lumine.workspace;
+    jasmine.attachToDOM(workspace.getElement());
+    const pane = workspace.paneForItem(view);
+    const auxiliary = await workspace.detachPane(pane);
+    expect(pane.getContainer().getWindow()).toBe(auxiliary);
+    const entry = firstFile(view.entries);
+    let finishRead;
+    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) => {
+      finishRead = callback;
+    });
+    recordExtractionDirectory();
+    const open = spyOn(workspace, "open").and.resolveTo({});
+    const extraction = entry.openFile();
+    workspace.getMainWindow().getEditorContainer().getActivePane().activate();
+    finishRead(null, Buffer.from("extracted content"));
+
+    expect(await extraction).toBe(true);
+    const [extractedPath, options] = open.calls.mostRecent().args;
+    expect(options.pane).toBe(pane);
+    expect(fs.readFileSync(extractedPath, "utf8")).toBe("extracted content");
+  });
+
+  it("cancels extraction when its pane changes windows during an archive read", async () => {
+    const workspace = lumine.workspace;
+    jasmine.attachToDOM(workspace.getElement());
+    const pane = workspace.paneForItem(view);
+    const entry = firstFile(view.entries);
+    let finishRead;
+    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) => {
+      finishRead = callback;
+    });
+    const mkdir = spyOn(temp, "mkdir");
+    const extraction = entry.openFile();
+    try {
+      const auxiliary = await workspace.detachPane(pane);
+      expect(workspace.paneForItem(view)).toBe(pane);
+      expect(pane.getContainer().getWindow()).toBe(auxiliary);
+    } finally {
+      finishRead(null, Buffer.from("cancelled content"));
+    }
+
+    expect(await extraction).toBe(false);
+    expect(mkdir).not.toHaveBeenCalled();
+  });
+
+  it("cancels an unfinished workspace open and removes its file when the archive leaves its pane", async () => {
+    const workspace = lumine.workspace;
+    const pane = workspace.paneForItem(view);
+    const entry = firstFile(view.entries);
+    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) =>
+      callback(null, Buffer.from("cancelled content")),
+    );
+    recordExtractionDirectory();
+    const opening = deferred();
+    const open = spyOn(workspace, "open").and.returnValue(opening.promise);
+    const extraction = entry.openFile();
+    try {
+      await conditionPromise(() => open.calls.any(), "archive extraction awaiting workspace open");
+      const [extractedPath, { signal }] = open.calls.mostRecent().args;
+      expect(fs.existsSync(extractedPath)).toBe(true);
+      pane.moveItemToPane(view, pane.splitRight());
+      expect(signal.aborted).toBe(true);
+    } finally {
+      opening.resolve();
+    }
+
+    expect(await extraction).toBe(false);
+    expect(fs.existsSync(directories[0])).toBe(false);
+  });
+
+  it("keeps the extraction when the opened file replaces its pending archive", async () => {
+    const workspace = lumine.workspace;
+    const pane = workspace.paneForItem(view);
+    const entry = firstFile(view.entries);
+    const contents = "replacement content";
+    pane.setPendingItem(view);
+    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) =>
+      callback(null, Buffer.from(contents)),
+    );
+    recordExtractionDirectory();
+    try {
+      expect(await entry.openFile()).toBe(true);
+      const opened = pane.getActiveItem();
+      expect(opened.getText()).toBe(contents);
+      expect(fs.readFileSync(opened.getPath(), "utf8")).toBe(contents);
+      expect(pane.getItems()).not.toContain(view);
+    } finally {
+      for (const item of pane.getItems()) {
+        if (
+          item !== view &&
+          directories.some((directory) => item.getPath?.()?.startsWith(directory))
+        )
+          await pane.destroyItem(item, true);
+      }
+    }
   });
 
   it("rejects direct actions on destroyed entries", async () => {

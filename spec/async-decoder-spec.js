@@ -62,7 +62,7 @@ describe("archive decoder loading", () => {
   });
 
   it("does not read an entry retired while its decoder is loading", async () => {
-    view = new ArchiveEditorView(fixture);
+    view = await lumine.workspace.open(fixture);
     await conditionPromise(() => view.loaded);
     const firstFile = (entries) => {
       for (const entry of entries) {
@@ -74,9 +74,10 @@ describe("archive decoder loading", () => {
     const entry = firstFile(view.entries);
     const pending = deferred();
     const decoder = { readFile: jasmine.createSpy("read archive entry") };
-    spyOn(archive, "load").and.returnValue(pending.promise);
+    const load = spyOn(archive, "load").and.returnValue(pending.promise);
     const errors = spyOn(console, "error");
     const extraction = entry.openFile();
+    expect(load).toHaveBeenCalledTimes(1);
     entry.destroy();
     pending.resolve(decoder);
     expect(await extraction).toBe(false);
