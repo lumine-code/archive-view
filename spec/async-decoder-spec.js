@@ -73,7 +73,7 @@ describe("archive decoder loading", () => {
     };
     const entry = firstFile(view.entries);
     const pending = deferred();
-    const decoder = { readFile: jasmine.createSpy("read archive entry") };
+    const decoder = { pipeFile: jasmine.createSpy("pipe archive entry") };
     const load = spyOn(archive, "load").and.returnValue(pending.promise);
     const errors = spyOn(console, "error");
     const extraction = entry.openFile();
@@ -81,7 +81,7 @@ describe("archive decoder loading", () => {
     entry.destroy();
     pending.resolve(decoder);
     expect(await extraction).toBe(false);
-    expect(decoder.readFile).not.toHaveBeenCalled();
+    expect(decoder.pipeFile).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
   });
 });

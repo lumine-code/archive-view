@@ -1,9 +1,10 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { pipeline } = require("node:stream/promises");
 
 describe("archive entry lifetime", () => {
-  let view, archive, FileView, DirectoryView, temp, directories;
+  let view, archive, decoder, FileView, DirectoryView, temp, directories;
   const fixture = path.join(__dirname, "fixtures", "nested.tar");
 
   const firstFile = (entries) => {
@@ -30,11 +31,35 @@ describe("archive entry lifetime", () => {
     });
   }
 
+  function writeEntry(contents) {
+    return spyOn(decoder, "pipeFile").and.callFake((_path, _entry, output, { signal }) =>
+      pipeline([Buffer.from(contents)], output, { signal }),
+    );
+  }
+
+  function holdEntry(firstChunk) {
+    const entered = deferred();
+    const tail = deferred();
+    spyOn(decoder, "pipeFile").and.callFake((_path, _entry, output, { signal }) =>
+      pipeline(
+        async function* () {
+          if (firstChunk) yield Buffer.from(firstChunk);
+          entered.resolve({ output, signal });
+          yield Buffer.from(await tail.promise);
+        },
+        output,
+        { signal },
+      ),
+    );
+    return { entered: entered.promise, finish: tail.resolve };
+  }
+
   beforeEach(async () => {
     jasmine.useRealClock();
     directories = [];
     await lumine.packages.activatePackage("archive-view");
     archive = require("../lib/archive");
+    decoder = await archive.load();
     FileView = require("../lib/file-view");
     DirectoryView = require("../lib/directory-view");
     temp = require("@lumine-code/fs-temp");
@@ -63,18 +88,16 @@ describe("archive entry lifetime", () => {
     }
   });
 
-  it("ignores a late archive read from a retired nested entry", async () => {
+  it("ignores a late decoder failure from a retired nested entry", async () => {
     const entry = firstFile(view.entries);
-    let finishRead;
-    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) => {
-      finishRead = callback;
-    });
+    const loading = deferred();
+    spyOn(archive, "load").and.returnValue(loading.promise);
     const mkdir = spyOn(temp, "mkdir");
     const open = spyOn(lumine.workspace, "open");
     const errors = spyOn(console, "error");
     const extraction = entry.openFile();
     view.entries[0].destroy();
-    finishRead(new Error("Old archive failed"));
+    loading.reject(new Error("Old archive failed"));
     expect(await extraction).toBe(false);
     expect(mkdir).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
@@ -82,14 +105,26 @@ describe("archive entry lifetime", () => {
     expect(entry.destroyed).toBe(true);
   });
 
-  it("ignores an earlier action when a replacement begins before its read returns", async () => {
+  it("rejects a name outside the extraction directory before opening a destination", async () => {
     const entry = firstFile(view.entries);
-    let finishRead;
-    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) => {
-      finishRead = callback;
-    });
+    spyOn(entry.entry, "getName").and.returnValue("../outside");
     const mkdir = spyOn(temp, "mkdir");
+    const pipe = spyOn(decoder, "pipeFile");
+    const errors = spyOn(entry, "logError");
+
+    expect(await entry.openFile()).toBe(false);
+    expect(mkdir).not.toHaveBeenCalled();
+    expect(pipe).not.toHaveBeenCalled();
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(errors.calls.mostRecent().args[1].message).toBe("Invalid archive entry filename");
+  });
+
+  it("ignores an earlier extraction when a replacement begins while it streams", async () => {
+    const entry = firstFile(view.entries);
+    const { entered, finish } = holdEntry();
+    recordExtractionDirectory();
     const extraction = entry.openFile();
+    await entered;
     const controller = new AbortController();
     const replacement = view.replaceArchive(
       path.join(__dirname, "fixtures", "multiple-entries.zip"),
@@ -99,26 +134,28 @@ describe("archive entry lifetime", () => {
     await expectAsync(replacement).toBeRejectedWith(
       jasmine.objectContaining({ name: "AbortError" }),
     );
-    finishRead(null, Buffer.from("old content"));
+    finish("old content");
     expect(await extraction).toBe(false);
     expect(entry.destroyed).toBe(false);
-    expect(mkdir).not.toHaveBeenCalled();
+    expect(fs.existsSync(directories[0])).toBe(false);
   });
 
-  it("removes its temporary output instead of opening a retired entry after writing", async () => {
+  it("aborts a retired entry during streaming and removes the partial output", async () => {
     const entry = firstFile(view.entries);
-    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) =>
-      callback(null, Buffer.from("old")),
-    );
+    const { entered, finish } = holdEntry("first chunk");
     recordExtractionDirectory();
-    const write = deferred();
-    spyOn(fs.promises, "writeFile").and.returnValue(write.promise);
     const open = spyOn(lumine.workspace, "open");
     const errors = spyOn(console, "error");
     const extraction = entry.openFile();
-    await conditionPromise(() => fs.promises.writeFile.calls.count() === 1);
-    entry.destroy();
-    write.reject(new Error("Late write failure"));
+    const { output, signal } = await entered;
+    try {
+      await conditionPromise(() => output.bytesWritten > 0);
+      expect(fs.readFileSync(output.path, "utf8")).toBe("first chunk");
+      entry.destroy();
+      expect(signal.aborted).toBe(true);
+    } finally {
+      finish("last chunk");
+    }
     expect(await extraction).toBe(false);
     expect(open).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
@@ -132,15 +169,13 @@ describe("archive entry lifetime", () => {
     const auxiliary = await workspace.detachPane(pane);
     expect(pane.getContainer().getWindow()).toBe(auxiliary);
     const entry = firstFile(view.entries);
-    let finishRead;
-    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) => {
-      finishRead = callback;
-    });
+    const { entered, finish } = holdEntry();
     recordExtractionDirectory();
     const open = spyOn(workspace, "open").and.resolveTo({});
     const extraction = entry.openFile();
+    await entered;
     workspace.getMainWindow().getEditorContainer().getActivePane().activate();
-    finishRead(null, Buffer.from("extracted content"));
+    finish("extracted content");
 
     expect(await extraction).toBe(true);
     const [extractedPath, options] = open.calls.mostRecent().args;
@@ -148,36 +183,33 @@ describe("archive entry lifetime", () => {
     expect(fs.readFileSync(extractedPath, "utf8")).toBe("extracted content");
   });
 
-  it("cancels extraction when its pane changes windows during an archive read", async () => {
+  it("cancels a streaming extraction when its pane changes windows", async () => {
     const workspace = lumine.workspace;
     jasmine.attachToDOM(workspace.getElement());
     const pane = workspace.paneForItem(view);
     const entry = firstFile(view.entries);
-    let finishRead;
-    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) => {
-      finishRead = callback;
-    });
-    const mkdir = spyOn(temp, "mkdir");
+    const { entered, finish } = holdEntry();
+    recordExtractionDirectory();
     const extraction = entry.openFile();
+    const { signal } = await entered;
     try {
       const auxiliary = await workspace.detachPane(pane);
       expect(workspace.paneForItem(view)).toBe(pane);
       expect(pane.getContainer().getWindow()).toBe(auxiliary);
+      expect(signal.aborted).toBe(true);
     } finally {
-      finishRead(null, Buffer.from("cancelled content"));
+      finish("cancelled content");
     }
 
     expect(await extraction).toBe(false);
-    expect(mkdir).not.toHaveBeenCalled();
+    expect(fs.existsSync(directories[0])).toBe(false);
   });
 
   it("cancels an unfinished workspace open and removes its file when the archive leaves its pane", async () => {
     const workspace = lumine.workspace;
     const pane = workspace.paneForItem(view);
     const entry = firstFile(view.entries);
-    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) =>
-      callback(null, Buffer.from("cancelled content")),
-    );
+    writeEntry("cancelled content");
     recordExtractionDirectory();
     const opening = deferred();
     const open = spyOn(workspace, "open").and.returnValue(opening.promise);
@@ -202,9 +234,7 @@ describe("archive entry lifetime", () => {
     const entry = firstFile(view.entries);
     const contents = "replacement content";
     pane.setPendingItem(view);
-    spyOn(archive, "readFile").and.callFake((_path, _entry, callback) =>
-      callback(null, Buffer.from(contents)),
-    );
+    writeEntry(contents);
     recordExtractionDirectory();
     try {
       expect(await entry.openFile()).toBe(true);
@@ -225,7 +255,7 @@ describe("archive entry lifetime", () => {
 
   it("rejects direct actions on destroyed entries", async () => {
     const entry = firstFile(view.entries);
-    const read = spyOn(archive, "readFile");
+    const read = spyOn(decoder, "pipeFile");
     entry.destroy();
     expect(await entry.openFile()).toBe(false);
     entry.select();
