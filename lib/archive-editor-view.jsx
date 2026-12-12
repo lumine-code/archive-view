@@ -40,6 +40,7 @@ module.exports = class ArchiveEditorView {
         setPath: (nextPath) => this.setPath(nextPath),
         beginFileOperation: () => {
           this.fileOperationDepth++;
+          this.emitter.emit("will-retire-extractions");
           this.needsFileRefresh = true;
           this.cancelRequest();
         },
@@ -167,6 +168,10 @@ module.exports = class ArchiveEditorView {
 
   onDidChangePath(callback) {
     return this.emitter.on("did-change-path", callback);
+  }
+
+  onWillRetireExtractions(callback) {
+    return this.emitter.on("will-retire-extractions", callback);
   }
 
   onDidChangeURI(callback) {
@@ -490,6 +495,9 @@ module.exports = class ArchiveEditorView {
       staged,
       committed = false;
     try {
+      // Streams belong to the previous resource, even if staging the next
+      // archive fails and the previous tree remains on screen.
+      this.emitter.emit("will-retire-extractions");
       this.assertRequest(request);
       watcher = this.createFileWatcher(filePath);
       do {

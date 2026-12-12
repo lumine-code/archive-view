@@ -119,17 +119,18 @@ describe("archive entry lifetime", () => {
     expect(errors.calls.mostRecent().args[1].message).toBe("Invalid archive entry filename");
   });
 
-  it("ignores an earlier extraction when a replacement begins while it streams", async () => {
+  it("aborts an earlier extraction immediately even when replacement is later cancelled", async () => {
     const entry = firstFile(view.entries);
     const { entered, finish } = holdEntry();
     recordExtractionDirectory();
     const extraction = entry.openFile();
-    await entered;
+    const { signal } = await entered;
     const controller = new AbortController();
     const replacement = view.replaceArchive(
       path.join(__dirname, "fixtures", "multiple-entries.zip"),
       { signal: controller.signal },
     );
+    expect(signal.aborted).toBe(true);
     controller.abort();
     await expectAsync(replacement).toBeRejectedWith(
       jasmine.objectContaining({ name: "AbortError" }),
