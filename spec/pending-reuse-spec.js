@@ -228,6 +228,51 @@ describe("Archive pending item reuse", () => {
     expect(reopened.element.querySelectorAll(".file").length).toBe(3);
   });
 
+  it("publishes the new binding before path and metadata listeners reopen a reused archive", async () => {
+    const observed = [];
+    const inspect = (event) => {
+      observed.push({
+        event,
+        previous: workspace.getPaneItemForURI(firstPath),
+        next: workspace.getPaneItemForURI(zipPath),
+        summary: view.getSummary(),
+      });
+    };
+    const pathChange = view.onDidChangePath(() => inspect("path"));
+    const metadata = view.onDidChangeMetadata(() => inspect("metadata"));
+    try {
+      expect(await workspace.open(zipPath, { pending: true, pane })).toBe(view);
+      expect(observed.map(({ event }) => event)).toEqual(["path", "metadata"]);
+      for (const result of observed) {
+        expect(result.previous).toBeUndefined();
+        expect(result.next).toBe(view);
+        expect(result.summary).toBe(view.getSummary());
+      }
+    } finally {
+      pathChange.dispose();
+      metadata.dispose();
+    }
+  });
+
+  it("does not publish an obsolete path after a URI listener relocates the archive again", async () => {
+    const paths = [];
+    const changes = view.onDidChangePath((value) => paths.push(value));
+    const next = view.onDidChangeURI(({ newURI }) => {
+      if (newURI === secondPath) view.setPath(thirdPath);
+    });
+    try {
+      view.setPath(secondPath);
+      expect(paths).toEqual([thirdPath]);
+      expect(workspace.getPaneItemForURI(firstPath)).toBeUndefined();
+      expect(workspace.getPaneItemForURI(secondPath)).toBeUndefined();
+      expect(workspace.getPaneItemForURI(thirdPath)).toBe(view);
+      await conditionPromise(() => !view.currentRequest);
+    } finally {
+      next.dispose();
+      changes.dispose();
+    }
+  });
+
   it("keeps the old document visible until the staged watcher and listing are both ready", async () => {
     const listings = controlListings();
     const previous = snapshot();

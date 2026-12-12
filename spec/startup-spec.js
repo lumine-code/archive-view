@@ -29,7 +29,7 @@ const context = { editorContainer: {
 } };
 global.lumine = { workspace: {
   addPathOpener(value) { opener = value; return new Disposable(); },
-  getPaneItems: () => [ordinaryItem]
+  getPaneItems: () => { throw new Error("Inactive archive views must not scan unrelated panes"); }
 } };
 const main = require(${JSON.stringify(require.resolve("../lib/archive-editor"))});
 main.activate();

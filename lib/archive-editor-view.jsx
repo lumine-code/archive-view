@@ -149,10 +149,20 @@ module.exports = class ArchiveEditorView {
     this.observedDiskFingerprint = this.diskFingerprint();
     this.installFileWatcher(watcher);
     for (const entry of this.entries) entry.setArchivePath(nextPath);
-    this.emitter.emit("did-change-path", nextPath);
-    this.emitter.emit("did-change-uri", { oldURI, newURI: nextPath });
-    this.emitter.emit("did-change-title");
-    this.refresh();
+    this.publishPathChange(oldURI);
+    if (!this.destroyed && this.file === watcher.file) this.refresh();
+  }
+
+  publishPathChange(oldURI) {
+    const file = this.file;
+    const newURI = this.getURI();
+    if (newURI !== oldURI) {
+      // Path observers can synchronously reopen an item by its new URI.
+      this.emitter.emit("did-change-uri", { oldURI, newURI });
+      if (this.destroyed || this.file !== file) return;
+      this.emitter.emit("did-change-path", newURI);
+    }
+    if (!this.destroyed && this.file === file) this.emitter.emit("did-change-title");
   }
 
   onDidChangePath(callback) {
@@ -496,14 +506,8 @@ module.exports = class ArchiveEditorView {
       this.path = filePath;
       this.observedDiskFingerprint = this.fingerprintForStats(staged.stats);
       this.installFileWatcher(watcher);
-      this.commitTreeEntries(staged.tree, { resetScroll: true });
+      this.commitTreeEntries(staged.tree, { resetScroll: true, oldURI });
       committed = true;
-      this.setFileState("unmodified");
-      if (oldURI !== filePath) {
-        this.emitter.emit("did-change-path", filePath);
-        this.emitter.emit("did-change-uri", { oldURI, newURI: filePath });
-      }
-      this.emitter.emit("did-change-title");
       return true;
     } catch (error) {
       if (error.name !== "AbortError" && !request.controller.signal.aborted && !this.destroyed) {
@@ -598,7 +602,7 @@ module.exports = class ArchiveEditorView {
     }
   }
 
-  commitTreeEntries(tree, { resetScroll = false } = {}) {
+  commitTreeEntries(tree, { resetScroll = false, oldURI } = {}) {
     const hadFocus = this.element.contains(this.element.ownerDocument.activeElement);
     const oldEntries = this.entries;
     this.resourceVersion++;
@@ -606,7 +610,6 @@ module.exports = class ArchiveEditorView {
     this.entries = tree.entries;
     this.refs.tree.replaceChildren(tree.fragment);
     this.loaded = true;
-    this.emitter.emit("did-change-metadata");
     this.refs.tree.style.display = "";
     this.refs.loadingMessage.style.display = "none";
     this.refs.errorMessage.style.display = "none";
@@ -615,7 +618,12 @@ module.exports = class ArchiveEditorView {
       this.refs.tree.scrollTop = 0;
     }
     this.disposeEntries(oldEntries);
-    this.setSummary(tree.summary);
+    const summaryChanged = this.summary !== tree.summary;
+    this.summary = tree.summary;
+    if (oldURI !== undefined) this.publishPathChange(oldURI);
+    if (this.destroyed || this.entries !== tree.entries) return;
+    this.emitter.emit("did-change-metadata");
+    if (summaryChanged) this.emitter.emit("did-change-summary", tree.summary);
     if (this.pendingViewState) {
       this.restoreViewState(this.pendingViewState);
       this.pendingViewState = null;
