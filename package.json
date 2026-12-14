@@ -53,9 +53,9 @@
     }
   },
   "dependencies": {
-    "@lumine-code/etch": "github:lumine-code/etch#4226e6da8dbd969404f6ae1b49a95cde468699e5",
-    "@lumine-code/ls-archive": "github:lumine-code/ls-archive#104d10a1b77bef3d89ef3928a66403b385b4d5ad",
-    "@lumine-code/fs-temp": "github:lumine-code/fs-temp#55ad235f992a672461b2590ed3b595c23f772d2f"
+    "@lumine-code/etch": "github:lumine-code/etch#94bc4a3ae00e40af71133ccdff4b4e81c37625fb",
+    "@lumine-code/ls-archive": "github:lumine-code/ls-archive#af2ebd4ecab60373f5b156a8d8685214eea63028",
+    "@lumine-code/fs-temp": "github:lumine-code/fs-temp#9f41c07d4572bcea949ad215cbcaf7a9eb816c26"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
