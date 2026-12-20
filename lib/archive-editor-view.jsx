@@ -60,6 +60,9 @@ module.exports = class ArchiveEditorView {
 
     this.element.addEventListener("focus", focusHandler);
     this.element.addEventListener("click", clickHandler);
+    if (typeof lumine.scrollbars.createPageScroller === "function") {
+      this.disposables.add(lumine.scrollbars.bindNavigation(this.element, { stepsOnly: true }));
+    }
     this.disposables.add(
       new Disposable(() => {
         this.element.removeEventListener("focus", focusHandler);
