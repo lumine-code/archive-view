@@ -7,7 +7,7 @@ const { pipeline } = require("node:stream/promises");
 
 describe("archive entry lifetime", () => {
   let mocks;
-  let view, archive, decoder, FileView, DirectoryView, temp, directories;
+  let view, archive, decoder, FileView, DirectoryView, directories;
   const fixture = path.join(__dirname, "../../spec", "fixtures", "nested.tar");
 
   const firstFile = (entries) => {
@@ -27,10 +27,11 @@ describe("archive entry lifetime", () => {
   };
 
   function recordExtractionDirectory() {
-    mocks.method(temp, "mkdir", (_prefix, callback) => {
-      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-archive-view-"));
-      directories.push(directory);
-      callback(null, directory);
+    const create = fs.promises.mkdtemp;
+    mocks.method(fs.promises, "mkdtemp", async (prefix, ...args) => {
+      const directory = await create(prefix, ...args);
+      if (prefix === path.join(os.tmpdir(), "lumine-archive-view-")) directories.push(directory);
+      return directory;
     });
   }
 
@@ -66,7 +67,6 @@ describe("archive entry lifetime", () => {
     decoder = await archive.load();
     FileView = require("../../lib/file-view");
     DirectoryView = require("../../lib/directory-view");
-    temp = require("@lumine-code/fs-temp");
     view = await lumine.workspace.open(fixture);
     await conditionPromise(() => view.entries.length > 0);
   });
@@ -96,7 +96,7 @@ describe("archive entry lifetime", () => {
     const entry = firstFile(view.entries);
     const loading = deferred();
     t.mock.method(archive, "load", () => loading.promise);
-    const mkdir = t.mock.method(temp, "mkdir", () => {});
+    const mkdir = t.mock.method(fs.promises, "mkdtemp");
     const open = t.mock.method(lumine.workspace, "open", () => {});
     const errors = t.mock.method(console, "error", () => {});
     const extraction = entry.openFile();
@@ -112,7 +112,7 @@ describe("archive entry lifetime", () => {
   it("rejects a name outside the extraction directory before opening a destination", async (t) => {
     const entry = firstFile(view.entries);
     t.mock.method(entry.entry, "getName", () => "../outside");
-    const mkdir = t.mock.method(temp, "mkdir", () => {});
+    const mkdir = t.mock.method(fs.promises, "mkdtemp");
     const pipe = t.mock.method(decoder, "pipeFile", () => {});
     const errors = t.mock.method(entry, "logError", () => {});
 

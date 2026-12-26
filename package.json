@@ -57,8 +57,7 @@
   },
   "dependencies": {
     "@lumine-code/etch": "github:lumine-code/etch#f1e94156bceb159358b529b9c879aa8f0c3bed78",
-    "@lumine-code/ls-archive": "github:lumine-code/ls-archive#328326126e5474fdedcbc7852c8f33292adb6a4f",
-    "@lumine-code/fs-temp": "github:lumine-code/fs-temp#68bce646f7af42544b08f28316e36e1cebf4908c"
+    "@lumine-code/ls-archive": "github:lumine-code/ls-archive#328326126e5474fdedcbc7852c8f33292adb6a4f"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
