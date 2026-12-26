@@ -168,6 +168,78 @@ describe("Archive pending item reuse", () => {
     assert.ok(!view.destroyed);
   }
 
+  function showOtherTab() {
+    const other = { element: document.createElement("div"), getTitle: () => "Another tab" };
+    other.element.tabIndex = -1;
+    pane.clearPendingItem();
+    pane.activateItem(other);
+    other.element.focus();
+    return other;
+  }
+
+  it("returns focus to the selected file without scrolling away from a wide list", async () => {
+    window.attachToDOM(workspace.getElement());
+    workspace.getElement().style.cssText = "position:fixed;left:0;top:0;width:600px;height:340px";
+    const rows = Array.from({ length: 200 }, (_, i) => fileEntry(`file-${i}.txt`));
+    rows.push(fileEntry("long-name-".repeat(30) + ".txt"));
+    view.createTreeEntries(rows);
+    const root = lumine.views.getView(view);
+    assert.equal(root.hasAttribute("data-retain-pane-layout"), true);
+    assert.equal(root.hasAttribute("tabindex"), false);
+    const file = view.entries[150];
+    file.select();
+    const { element } = view;
+    element.scrollTop = 500;
+    element.scrollLeft = 80;
+    const width = element.scrollWidth;
+    assert.ok(width > element.clientWidth);
+    const other = showOtherTab();
+    await new Promise(requestAnimationFrame);
+    root.focus();
+    assert.equal(document.activeElement, other.element);
+    assert.equal(element.checkVisibility(), false);
+    pane.activateItem(view);
+    root.focus();
+    assert.equal(document.activeElement, file.element);
+    assert.equal(element.scrollHeight > element.clientHeight, true);
+    assert.equal(element.scrollTop, 500);
+    assert.equal(element.scrollLeft, 80);
+    assert.equal(element.scrollWidth, width);
+    await lumine.commands.dispatch(file.element, "core:move-down");
+    assert.equal(view.selectedFile, view.entries[151]);
+    assert.equal(document.activeElement, view.selectedFile.element);
+    assert.ok(element.scrollTop > 500);
+  });
+
+  for (const retain of [true, false]) {
+    it(`resets both scroll axes after a hidden replacement with layout retention ${retain ? "enabled" : "disabled"}`, async () => {
+      window.attachToDOM(workspace.getElement());
+      const root = lumine.views.getView(view);
+      if (!retain) root.removeAttribute("data-retain-pane-layout");
+      view.refs.tree.style.minHeight = "2000px";
+      view.refs.tree.style.minWidth = "4000px";
+      await lumine.commands.dispatch(view.element, "core:move-down");
+      const old = view.selectedFile;
+      view.element.scrollTop = 120;
+      view.element.scrollLeft = 80;
+      assert.equal(view.element.scrollTop, 120);
+      assert.equal(view.element.scrollLeft, 80);
+      const other = showOtherTab();
+      await new Promise(requestAnimationFrame);
+      assert.equal(await view.replaceArchive(secondPath), true);
+      assert.equal(document.activeElement, other.element);
+      assert.equal(view.selectedFile, null);
+      assert.equal(old.destroyed, true);
+      assert.equal(lumine.views.getView(view), root);
+      pane.activateItem(view);
+      root.focus();
+      assert.equal(document.activeElement, view.element);
+      assert.equal(view.element.scrollTop, 0);
+      assert.equal(view.element.scrollLeft, 0);
+      assert.equal(view.getPath(), secondPath);
+    });
+  }
+
   it("reuses the outer view and tree while committing the new archive's metadata and entries", async (t) => {
     window.attachToDOM(lumine.views.getView(workspace));
     const element = view.element;

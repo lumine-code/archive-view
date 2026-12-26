@@ -50,6 +50,16 @@ module.exports = class ArchiveEditorView {
     this.summary = "";
     etch.initialize(this);
 
+    // Keep the focusable scrollport inside a neutral pane root. Core can then
+    // retain the tree's layout while another tab is active.
+    this.paneElement = this.element.ownerDocument.createElement("div");
+    this.paneElement.setAttribute("data-retain-pane-layout", "");
+    this.paneElement.appendChild(this.element);
+    this.paneElement.focus = (options) => {
+      if (this.scrollReset) this.resetScrollPosition();
+      this.element.focus(options);
+    };
+
     this.watchFile();
     this.disposables.add(
       lumine.workspace.registerFileDocument({
@@ -118,6 +128,10 @@ module.exports = class ArchiveEditorView {
   }
 
   update() {}
+
+  getElement() {
+    return this.paneElement;
+  }
 
   createFileWatcher(filePath) {
     const file = watchFile(filePath);
@@ -245,7 +259,7 @@ module.exports = class ArchiveEditorView {
         <div className="archive-container">
           <div
             ref="loadingMessage"
-            className="padded icon icon-hourglass text-info"
+            className="padded icon icon-hourglass text-info loading-indicator"
           >{`Loading archive\u2026`}</div>
           <div ref="errorMessage" className="padded icon icon-alert text-error" />
           <div className="inset-panel">
@@ -338,6 +352,8 @@ module.exports = class ArchiveEditorView {
     if (this.destroyed) return;
     this.destroyed = true;
     this.scrollRestoreUpdate?.dispose();
+    this.scrollReset?.disconnect();
+    this.scrollReset = null;
     this.resourceVersion++;
     this.cancelRequest();
     this.fileSubscriptions.dispose();
@@ -644,6 +660,24 @@ module.exports = class ArchiveEditorView {
     }
   }
 
+  resetScrollPosition() {
+    // A scroll assignment has no effect while an ancestor has display:none.
+    // Apply it on the first visible layout, even if this pane stays unfocused.
+    if (!this.element.checkVisibility()) {
+      if (!this.scrollReset) {
+        this.scrollReset = new ResizeObserver(() => {
+          if (this.scrollReset) this.resetScrollPosition();
+        });
+        this.scrollReset.observe(this.element);
+      }
+      return;
+    }
+    this.scrollReset?.disconnect();
+    this.scrollReset = null;
+    this.element.scrollTo(0, 0);
+    this.refs.tree.scrollTo(0, 0);
+  }
+
   commitTreeEntries(tree, { resetScroll = false, oldURI } = {}) {
     const hadFocus = this.element.contains(this.element.ownerDocument.activeElement);
     const oldEntries = this.entries;
@@ -658,8 +692,10 @@ module.exports = class ArchiveEditorView {
     this.refs.loadingMessage.style.display = "none";
     this.refs.errorMessage.style.display = "none";
     if (resetScroll) {
-      this.element.scrollTop = 0;
-      this.refs.tree.scrollTop = 0;
+      this.pendingViewState = null;
+      this.scrollRestoreUpdate?.dispose();
+      this.scrollRestore = null;
+      this.resetScrollPosition();
     }
     if (tree.fragment) this.disposeEntries(oldEntries);
     const summaryChanged = this.summary !== tree.summary;
@@ -751,7 +787,8 @@ module.exports = class ArchiveEditorView {
 
   focusSelectedFile() {
     if (!this.selectedFile) return false;
-    this.selectedFile.element.focus();
+    // A user may have scrolled away from the selection before leaving the tab.
+    this.selectedFile.element.focus({ preventScroll: true });
     return true;
   }
 

@@ -48,6 +48,27 @@ describe("archive decoder loading", () => {
     assert.equal(decoder.list.mock.callCount(), 0);
   });
 
+  it("uses the delayed indicator until the latest listing completes, including an empty archive", async (t) => {
+    const callbacks = [];
+    t.mock.method(archive, "list", (_file, _options, done) => callbacks.push(done));
+    view = new ArchiveEditorView(fixture);
+    const { loadingMessage, errorMessage, tree } = view.refs;
+    assert.ok(loadingMessage.classList.contains("loading-indicator"));
+    assert.equal(loadingMessage.style.display, "");
+    const first = view.currentRequest;
+    const latest = view.refresh();
+    assert.equal(first.controller.signal.aborted, true);
+    assert.equal(view.refs.loadingMessage, loadingMessage);
+    callbacks[1](null, []);
+    assert.equal(await latest, true);
+    assert.equal(loadingMessage.style.display, "none");
+    assert.equal(tree.style.display, "");
+    callbacks[0](new Error("retired listing"));
+    await flushMicrotasks();
+    assert.equal(errorMessage.style.display, "none");
+    assert.equal(view.loaded, true);
+  });
+
   it("shows a decoder failure and allows a later refresh to retry", async (t) => {
     const actualLoad = archive.load.bind(archive);
     const responses = [Promise.reject(new Error("Cannot load archive decoder")), actualLoad()];
@@ -56,7 +77,10 @@ describe("archive decoder loading", () => {
     await conditionPromise(() => view.currentRequest === null);
     assert.equal(view.loaded, false);
     assert.ok(view.refs.errorMessage.textContent.includes("Cannot load archive decoder"));
+    assert.equal(view.refs.loadingMessage.style.display, "none");
+    assert.equal(view.refs.errorMessage.style.display, "");
     assert.equal(await view.refresh(), true);
+    assert.equal(view.refs.errorMessage.style.display, "none");
     assert.ok(view.entries.length > 0);
   });
 

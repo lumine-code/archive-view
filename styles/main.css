@@ -1,4 +1,6 @@
 .archive-editor {
+  width: 100%;
+  height: 100%;
   background-color: var(--pane-item-background-color);
   overflow: auto;
   contain: strict;
