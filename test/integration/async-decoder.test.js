@@ -6,15 +6,6 @@ describe("archive decoder loading", () => {
   let archive, ArchiveEditorView, view;
   const fixture = path.join(__dirname, "../../spec", "fixtures", "nested.tar");
 
-  function deferred() {
-    let resolve, reject;
-    const promise = new Promise((yes, no) => {
-      resolve = yes;
-      reject = no;
-    });
-    return { promise, resolve, reject };
-  }
-
   beforeEach(async () => {
     await lumine.packages.activatePackage("archive-view");
     archive = require("../../lib/archive");
@@ -36,7 +27,7 @@ describe("archive decoder loading", () => {
   });
 
   it("does not start listing when a view closes during decoder loading", async (t) => {
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const decoder = { list: t.mock.fn() };
     const loading = t.mock.method(archive, "load", () => pending.promise);
     view = new ArchiveEditorView(fixture);
@@ -95,7 +86,7 @@ describe("archive decoder loading", () => {
       }
     };
     const entry = firstFile(view.entries);
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const decoder = { pipeFile: t.mock.fn() };
     const load = t.mock.method(archive, "load", () => pending.promise);
     const errors = t.mock.method(console, "error", () => {});

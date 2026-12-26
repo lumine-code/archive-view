@@ -10,14 +10,10 @@ describe("Archive pending item reuse", () => {
   let firstPath, secondPath, thirdPath, zipPath, watchers, watchBehavior;
 
   function deferred() {
-    let resolve, reject;
-    const promise = new Promise((fulfill, rejectPromise) => {
-      resolve = fulfill;
-      reject = rejectPromise;
-    });
+    const gate = Promise.withResolvers();
     // A staged observation can be disposed before its owner starts awaiting it.
-    promise.catch(() => {});
-    return { promise, resolve, reject };
+    gate.promise.catch(() => {});
+    return gate;
   }
 
   function fileEntry(name) {

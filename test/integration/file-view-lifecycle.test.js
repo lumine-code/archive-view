@@ -17,15 +17,6 @@ describe("archive entry lifetime", () => {
       if (child) return child;
     }
   };
-  const deferred = () => {
-    let resolve, reject;
-    const promise = new Promise((yes, no) => {
-      resolve = yes;
-      reject = no;
-    });
-    return { promise, resolve, reject };
-  };
-
   function recordExtractionDirectory() {
     const create = fs.promises.mkdtemp;
     mocks.method(fs.promises, "mkdtemp", async (prefix, ...args) => {
@@ -42,8 +33,8 @@ describe("archive entry lifetime", () => {
   }
 
   function holdEntry(firstChunk) {
-    const entered = deferred();
-    const tail = deferred();
+    const entered = Promise.withResolvers();
+    const tail = Promise.withResolvers();
     mocks.method(decoder, "pipeFile", (_path, _entry, output, { signal }) =>
       pipeline(
         async function* () {
@@ -94,7 +85,7 @@ describe("archive entry lifetime", () => {
 
   it("ignores a late decoder failure from a retired nested entry", async (t) => {
     const entry = firstFile(view.entries);
-    const loading = deferred();
+    const loading = Promise.withResolvers();
     t.mock.method(archive, "load", () => loading.promise);
     const mkdir = t.mock.method(fs.promises, "mkdtemp");
     const open = t.mock.method(lumine.workspace, "open", () => {});
@@ -292,7 +283,7 @@ describe("archive entry lifetime", () => {
     const entry = firstFile(view.entries);
     writeEntry("cancelled content");
     recordExtractionDirectory();
-    const opening = deferred();
+    const opening = Promise.withResolvers();
     const open = t.mock.method(workspace, "open", () => opening.promise);
     const extraction = entry.openFile();
     try {
