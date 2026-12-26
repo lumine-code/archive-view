@@ -143,6 +143,46 @@ describe("archive entry lifetime", () => {
     assert.equal(fs.existsSync(directories[0]), false);
   });
 
+  it("keeps unchanged rows and focus while invalidating the previous extraction", async (t) => {
+    window.attachToDOM(lumine.workspace.getElement());
+    const folder = view.entries[0];
+    folder.element.classList.add("collapsed");
+    const entry = firstFile(view.entries.slice(1));
+    entry.select();
+    const revision = view.getPaneItemRevision();
+    const changed = t.mock.fn();
+    const subscription = view.onDidChangeMetadata(changed);
+    const open = t.mock.method(lumine.workspace, "open", () => {});
+    const { entered, finish } = holdEntry();
+    recordExtractionDirectory();
+    const extraction = entry.openFile();
+    const { signal } = await entered;
+    try {
+      assert.equal(await view.refresh(), true);
+      assert.equal(signal.aborted, true);
+      assert.equal(view.getPaneItemRevision(), revision + 1);
+      assert.equal(changed.mock.callCount(), 1);
+      assert.equal(view.entries[0], folder);
+      assert.equal(folder.element.classList.contains("collapsed"), true);
+      assert.equal(view.selectedFile, entry);
+      assert.equal(document.activeElement, entry.element);
+    } finally {
+      subscription.dispose();
+      finish("retired revision");
+    }
+    assert.equal(await extraction, false);
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(fs.existsSync(directories[0]), false);
+  });
+
+  it("rebuilds the tree when the same files change order", async (t) => {
+    const [first, second] = view.entries;
+    t.mock.method(view, "readArchiveEntries", async () => [second.entry, first.entry]);
+    assert.equal(await view.refresh(), true);
+    assert.equal(first.destroyed, true);
+    assert.equal(view.entries[0].entry, second.entry);
+  });
+
   it("aborts a retired entry during streaming and removes the partial output", async (t) => {
     const entry = firstFile(view.entries);
     const { entered, finish } = holdEntry("first chunk");

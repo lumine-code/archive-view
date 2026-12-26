@@ -13,6 +13,24 @@ const { formatCount, formatFileSize } = require("./format-summary");
 const FileView = require("./file-view");
 const DirectoryView = require("./directory-view");
 
+// Archive entries describe paths and types, not file contents. A rebuild
+// with the same ordered listing needs a new extraction revision but no DOM.
+function sameListing(views, entries) {
+  if (views.length !== entries.length) return false;
+  return views.every((view, index) => {
+    const entry = entries[index];
+    const directory = view instanceof DirectoryView;
+    return (
+      !view.destroyed &&
+      directory === entry.isDirectory() &&
+      view.entry.type === entry.type &&
+      view.entry.getPath() === entry.getPath() &&
+      view.entry.getName() === entry.getName() &&
+      (!directory || sameListing(view.entries, entry.children))
+    );
+  });
+}
+
 module.exports = class ArchiveEditorView {
   constructor(archivePath, { entries, viewState } = {}) {
     this.disposables = new CompositeDisposable();
@@ -475,6 +493,8 @@ module.exports = class ArchiveEditorView {
       if (watcher?.error) throw watcher.error;
       if (!stats.isFile()) throw new Error("Archive path is not a file");
       if (watcher?.changed) continue;
+      if (request.kind === "refresh" && this.loaded && sameListing(this.entries, entries))
+        return { stats };
       const tree = this.stageTreeEntries(entries, filePath);
       try {
         this.assertRequest(request);
@@ -562,15 +582,24 @@ module.exports = class ArchiveEditorView {
     }
     try {
       do {
-        if (staged) {
+        if (staged?.tree) {
           this.disposeEntries(staged.tree.entries);
           staged = null;
         }
         staged = await this.stageArchive(this.path, request);
         this.assertRequest(request);
       } while (!this.matchesFileRevision(this.path, staged.stats));
+      if (!staged.tree) {
+        this.emitter.emit("will-retire-extractions");
+        this.assertRequest(request);
+      }
       this.observedDiskFingerprint = this.fingerprintForStats(staged.stats);
-      this.commitTreeEntries(staged.tree);
+      this.commitTreeEntries(
+        staged.tree ?? {
+          entries: this.entries,
+          summary: this.summaryForEntries(this.entries, staged.stats.size),
+        },
+      );
       committed = true;
       this.setFileState("unmodified");
       return true;
@@ -583,7 +612,7 @@ module.exports = class ArchiveEditorView {
       }
       return false;
     } finally {
-      if (staged && !committed) this.disposeEntries(staged.tree.entries);
+      if (staged?.tree && !committed) this.disposeEntries(staged.tree.entries);
       this.finishRequest(request);
     }
   }
@@ -619,9 +648,11 @@ module.exports = class ArchiveEditorView {
     const hadFocus = this.element.contains(this.element.ownerDocument.activeElement);
     const oldEntries = this.entries;
     this.resourceVersion++;
-    this.clearSelection();
-    this.entries = tree.entries;
-    this.refs.tree.replaceChildren(tree.fragment);
+    if (tree.fragment) {
+      this.clearSelection();
+      this.entries = tree.entries;
+      this.refs.tree.replaceChildren(tree.fragment);
+    }
     this.loaded = true;
     this.refs.tree.style.display = "";
     this.refs.loadingMessage.style.display = "none";
@@ -630,7 +661,7 @@ module.exports = class ArchiveEditorView {
       this.element.scrollTop = 0;
       this.refs.tree.scrollTop = 0;
     }
-    this.disposeEntries(oldEntries);
+    if (tree.fragment) this.disposeEntries(oldEntries);
     const summaryChanged = this.summary !== tree.summary;
     this.summary = tree.summary;
     if (oldURI !== undefined) this.publishPathChange(oldURI);
@@ -641,7 +672,7 @@ module.exports = class ArchiveEditorView {
       this.restoreViewState(this.pendingViewState);
       this.pendingViewState = null;
     }
-    if (hadFocus) this.element.focus();
+    if (tree.fragment && hadFocus) this.element.focus();
   }
 
   createTreeEntries(entries) {
