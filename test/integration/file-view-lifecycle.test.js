@@ -183,6 +183,44 @@ describe("archive entry lifetime", () => {
     assert.equal(view.entries[0].entry, second.entry);
   });
 
+  for (const [description, retire] of [
+    ["keeps a streaming file alive when its row leaves the window", false],
+    ["aborts a streaming file outside the window when the listing is replaced", true],
+  ])
+    it(description, async (t) => {
+      window.attachToDOM(lumine.workspace.getElement());
+      const records = Array.from({ length: 600 }, (_, index) => ({
+        getName: () => `entry-${index}.txt`,
+        getPath: () => `entry-${index}.txt`,
+        isDirectory: () => false,
+      }));
+      view.createTreeEntries(records);
+      const entry = view.entries[1];
+      const original = entry.element;
+      const { entered, finish } = holdEntry();
+      recordExtractionDirectory();
+      const open = t.mock.method(lumine.workspace, "open", async () => ({}));
+      const extraction = entry.openFile();
+      const { signal } = await entered;
+      try {
+        view.element.scrollTop = view.element.scrollHeight;
+        await conditionPromise(() => !original.isConnected);
+        assert.equal(entry.destroyed, false);
+        assert.equal(signal.aborted, false);
+        if (retire) {
+          view.createTreeEntries([]);
+          assert.equal(entry.destroyed, true);
+          assert.equal(signal.aborted, true);
+        }
+      } finally {
+        finish("continued");
+      }
+      assert.equal(await extraction, !retire);
+      assert.equal(open.mock.callCount(), retire ? 0 : 1);
+      if (retire) assert.equal(fs.existsSync(directories[0]), false);
+      else assert.equal(fs.readFileSync(open.mock.calls[0].arguments[0], "utf8"), "continued");
+    });
+
   it("aborts a retired entry during streaming and removes the partial output", async (t) => {
     const entry = firstFile(view.entries);
     const { entered, finish } = holdEntry("first chunk");

@@ -13,9 +13,33 @@
       border-width: 0;
       background-color: var(--pane-item-background-color);
 
+      /* Include offscreen names in horizontal overflow. The browser ignores a
+         zero-height box, so reserve one pixel and offset it in normal flow. */
+      .archive-widths {
+        height: 1px;
+        margin-bottom: -1px;
+        width: max-content;
+        white-space: pre;
+        overflow: hidden;
+        visibility: hidden;
+        pointer-events: none;
+
+        > div {
+          padding-left: calc(
+            5px + (var(--archive-depth) + 1) *
+              (var(--ui-disclosure-size) + var(--ui-icon-spacing)) + var(--ui-icon-size) +
+              var(--ui-icon-spacing)
+          );
+        }
+      }
+
       .archive-tree {
         padding: 5px;
         isolation: isolate;
+
+        &.windowed > .entry {
+          padding-left: calc(var(--archive-depth) * var(--disclosure-arrow-padding));
+        }
 
         .entry:not(.selected) {
           &.list-item:is(

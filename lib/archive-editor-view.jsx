@@ -12,23 +12,27 @@ const archive = require("./archive");
 const { formatCount, formatFileSize } = require("./format-summary");
 const FileView = require("./file-view");
 const DirectoryView = require("./directory-view");
+const ArchiveRows = require("./archive-rows");
 
 // Archive entries describe paths and types, not file contents. A rebuild
 // with the same ordered listing needs a new extraction revision but no DOM.
 function sameListing(views, entries) {
   if (views.length !== entries.length) return false;
-  return views.every((view, index) => {
-    const entry = entries[index];
-    const directory = view instanceof DirectoryView;
-    return (
-      !view.destroyed &&
-      directory === entry.isDirectory() &&
-      view.entry.type === entry.type &&
-      view.entry.getPath() === entry.getPath() &&
-      view.entry.getName() === entry.getName() &&
-      (!directory || sameListing(view.entries, entry.children))
-    );
-  });
+  const incoming = DirectoryView.walk(entries);
+  for (const view of DirectoryView.walk(views)) {
+    const entry = incoming.next().value;
+    if (
+      view.destroyed ||
+      !entry ||
+      view instanceof DirectoryView !== entry.isDirectory() ||
+      view.entry.type !== entry.type ||
+      view.entry.getPath() !== entry.getPath() ||
+      view.entry.getName() !== entry.getName() ||
+      (view.entries && view.entries.length !== entry.children.length)
+    )
+      return false;
+  }
+  return incoming.next().done;
 }
 
 module.exports = class ArchiveEditorView {
@@ -89,9 +93,12 @@ module.exports = class ArchiveEditorView {
     this.element.addEventListener("focus", focusHandler);
     this.element.addEventListener("click", clickHandler);
     if (typeof lumine.scrollbars.createPageScroller === "function") {
-      this.disposables.add(
-        lumine.scrollbars.bindNavigation(this.element, { wheel: true, stepsOnly: true }),
-      );
+      this.navigation = lumine.scrollbars.bindNavigation(this.element, {
+        wheel: true,
+        stepsOnly: true,
+        onScroll: () => this.rowWindow?.viewport.refresh(),
+      });
+      this.disposables.add(this.navigation);
     }
     this.disposables.add(
       new Disposable(() => {
@@ -99,23 +106,9 @@ module.exports = class ArchiveEditorView {
         this.element.removeEventListener("click", clickHandler);
       }),
       lumine.commands.add(this.element, {
-        "core:confirm": () => this.selectedFile?.openFile(),
-        "core:move-down": () => {
-          lumine.scrollbars.reveal(this.element);
-          if (this.selectedFile) {
-            this.selectedFile.parentView.selectFileAfterIndex(this.selectedFile.indexInParentView);
-          } else {
-            this.selectFileAfterIndex(-1);
-          }
-        },
-        "core:move-up": () => {
-          lumine.scrollbars.reveal(this.element);
-          if (this.selectedFile) {
-            this.selectedFile.parentView.selectFileBeforeIndex(this.selectedFile.indexInParentView);
-          } else {
-            this.selectFileBeforeIndex(this.entries.length);
-          }
-        },
+        "core:confirm": () => this.selectedFile?.element && this.selectedFile.openFile(),
+        "core:move-down": () => this.moveSelection(1),
+        "core:move-up": () => this.moveSelection(-1),
       }),
     );
     if (entries) {
@@ -285,16 +278,10 @@ module.exports = class ArchiveEditorView {
 
   captureViewState() {
     const collapsedPaths = [];
-    const collect = (entries) => {
-      for (const view of entries) {
-        if (view instanceof DirectoryView) {
-          if (view.element.classList.contains("collapsed"))
-            collapsedPaths.push(view.entry.getPath());
-          collect(view.entries);
-        }
-      }
-    };
-    collect(this.entries);
+    for (const view of DirectoryView.walk(this.entries)) {
+      if (view instanceof DirectoryView && view.collapsed)
+        collapsedPaths.push(view.entry.getPath());
+    }
     const pending = this.scrollRestore?.archivePath === this.path ? this.scrollRestore : null;
     return {
       collapsedPaths,
@@ -313,18 +300,15 @@ module.exports = class ArchiveEditorView {
   restoreViewState(state) {
     if (!state) return;
     const collapsed = new Set(state.collapsedPaths);
-    const restore = (entries) => {
-      for (const view of entries) {
-        if (view instanceof DirectoryView) {
-          view.element.classList.toggle("collapsed", collapsed.has(view.entry.getPath()));
-          restore(view.entries);
-        } else if (view.entry.getPath() === state.selectedPath) {
-          this.selectedFile = view;
-          view.element.classList.add("selected");
-        }
+    for (const view of DirectoryView.walk(this.entries)) {
+      if (view instanceof DirectoryView) view.collapsed = collapsed.has(view.entry.getPath());
+      else if (view.entry.getPath() === state.selectedPath) {
+        this.selectedFile = view;
+        view.element?.classList.add("selected");
+        view.element?.setAttribute("aria-current", "true");
       }
-    };
-    restore(this.entries);
+    }
+    this.rowWindow?.refresh();
     const archivePath = this.path;
     const scrollTop = this.element.scrollTop;
     const treeScrollTop = this.refs.tree.scrollTop;
@@ -345,6 +329,7 @@ module.exports = class ArchiveEditorView {
         return;
       this.element.scrollTop = state.scrollTop;
       this.refs.tree.scrollTop = state.treeScrollTop;
+      this.rowWindow?.viewport.refresh();
     });
   }
 
@@ -358,6 +343,8 @@ module.exports = class ArchiveEditorView {
     this.cancelRequest();
     this.fileSubscriptions.dispose();
     this.clearSelection();
+    this.rowWindow?.dispose();
+    this.rowWindow = null;
     this.disposeEntries(this.entries);
     this.entries = [];
     this.disposables.dispose();
@@ -637,13 +624,11 @@ module.exports = class ArchiveEditorView {
     const views = [];
     const fragment = this.element.ownerDocument.createDocumentFragment();
     try {
-      for (const [index, entry] of entries.entries()) {
-        const EntryView = entry.isDirectory() ? DirectoryView : FileView;
-        const view = new EntryView(this, index, archivePath, entry);
-        views.push(view);
-        fragment.appendChild(view.element);
-      }
-      return { entries: views, fragment };
+      const windowed = ArchiveRows.needed(entries);
+      DirectoryView.populate(this, archivePath, entries, views, windowed ? null : fragment);
+      const top = this.currentRequest?.kind === "replace" ? 0 : this.element.scrollTop;
+      const rowWindow = windowed ? new ArchiveRows(this, views, top) : null;
+      return { entries: views, fragment, rowWindow };
     } catch (error) {
       this.disposeEntries(views);
       throw error;
@@ -676,14 +661,18 @@ module.exports = class ArchiveEditorView {
     this.scrollReset = null;
     this.element.scrollTo(0, 0);
     this.refs.tree.scrollTo(0, 0);
+    this.rowWindow?.viewport.refresh();
   }
 
   commitTreeEntries(tree, { resetScroll = false, oldURI } = {}) {
     const hadFocus = this.element.contains(this.element.ownerDocument.activeElement);
     const oldEntries = this.entries;
+    const top = resetScroll || !tree.rowWindow ? 0 : this.element.scrollTop;
     this.resourceVersion++;
     if (tree.fragment) {
       this.clearSelection();
+      this.rowWindow?.dispose();
+      this.rowWindow = tree.rowWindow;
       this.entries = tree.entries;
       this.refs.tree.replaceChildren(tree.fragment);
     }
@@ -691,6 +680,7 @@ module.exports = class ArchiveEditorView {
     this.refs.tree.style.display = "";
     this.refs.loadingMessage.style.display = "none";
     this.refs.errorMessage.style.display = "none";
+    if (tree.fragment) this.rowWindow?.attach(top);
     if (resetScroll) {
       this.pendingViewState = null;
       this.scrollRestoreUpdate?.dispose();
@@ -749,15 +739,9 @@ module.exports = class ArchiveEditorView {
     if (this.destroyed || !this.loaded) return [];
     let files = 0,
       directories = 0;
-    const pending = [...this.entries];
-    while (pending.length) {
-      const entry = pending.pop();
-      if (entry instanceof DirectoryView) {
-        directories++;
-        for (const child of entry.entries) pending.push(child);
-      } else {
-        files++;
-      }
+    for (const entry of DirectoryView.walk(this.entries)) {
+      if (entry instanceof DirectoryView) directories++;
+      else files++;
     }
     return [
       {
@@ -786,7 +770,7 @@ module.exports = class ArchiveEditorView {
   }
 
   focusSelectedFile() {
-    if (!this.selectedFile) return false;
+    if (!this.selectedFile?.element) return false;
     // A user may have scrolled away from the selection before leaving the tab.
     this.selectedFile.element.focus({ preventScroll: true });
     return true;
@@ -795,40 +779,40 @@ module.exports = class ArchiveEditorView {
   selectFile(file) {
     this.clearSelection();
     this.selectedFile = file;
+    if (this.rowWindow) {
+      const { viewport } = this.rowWindow;
+      this.navigation?.interrupt?.();
+      viewport.reveal(viewport.indexOf(file));
+    }
+    if (!file.element) return;
     file.element.classList.add("selected");
+    file.element.setAttribute("aria-current", "true");
     file.element.focus();
   }
 
   clearSelection() {
     if (!this.selectedFile) return;
-    this.selectedFile.element.classList.remove("selected");
+    this.selectedFile.element?.classList.remove("selected");
+    this.selectedFile.element?.setAttribute("aria-current", "false");
     this.selectedFile = null;
   }
 
-  selectFileBeforeIndex(index) {
-    for (let i = index - 1; i >= 0; i--) {
-      const previousEntry = this.entries[i];
-      if (previousEntry instanceof FileView) {
-        previousEntry.select();
+  moveSelection(direction) {
+    lumine.scrollbars.reveal(this.element);
+    const rows = this.rowWindow?.rows ?? Array.from(DirectoryView.walk(this.entries, true));
+    // When the selection is folded, resume outside its nearest visible folder.
+    let index = direction > 0 ? -1 : rows.length;
+    for (let view = this.selectedFile; view && view !== this; view = view.parentView) {
+      const position = this.rowWindow?.viewport.indexOf(view) ?? rows.indexOf(view);
+      if (position >= 0) {
+        index = position;
         break;
-      } else {
-        if (previousEntry.selectLastFile()) {
-          break;
-        }
       }
     }
-  }
-
-  selectFileAfterIndex(index) {
-    for (let i = index + 1; i < this.entries.length; i++) {
-      const nextEntry = this.entries[i];
-      if (nextEntry instanceof FileView) {
-        nextEntry.select();
-        break;
-      } else {
-        if (nextEntry.selectFirstFile()) {
-          break;
-        }
+    for (let i = index + direction; i >= 0 && i < rows.length; i += direction) {
+      if (rows[i] instanceof FileView) {
+        rows[i].select();
+        return;
       }
     }
   }
