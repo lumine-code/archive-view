@@ -1,11 +1,13 @@
-const { formatCount, formatFileSize } = require("../lib/format-summary");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { formatCount, formatFileSize } = require("../../lib/format-summary");
 
 describe("Archive summary formatting", () => {
   it("groups file and folder counts with commas", () => {
-    expect(formatCount(0)).toBe("0");
-    expect(formatCount(1)).toBe("1");
-    expect(formatCount(1000)).toBe("1,000");
-    expect(formatCount(1234567)).toBe("1,234,567");
+    assert.equal(formatCount(0), "0");
+    assert.equal(formatCount(1), "1");
+    assert.equal(formatCount(1000), "1,000");
+    assert.equal(formatCount(1234567), "1,234,567");
   });
 
   it("preserves byte units, binary thresholds and rounding", () => {
@@ -27,7 +29,7 @@ describe("Archive summary formatting", () => {
       [1024 ** 5, "1.00 PB"],
     ];
     for (const [bytes, expected] of sizes) {
-      expect(formatFileSize(bytes)).withContext(`${bytes} bytes`).toBe(expected);
+      assert.equal(formatFileSize(bytes), expected, `${bytes} bytes`);
     }
   });
 });
