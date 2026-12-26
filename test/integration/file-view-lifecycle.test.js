@@ -269,7 +269,7 @@ describe("archive entry lifetime", () => {
     assert.notEqual(view.selectedFile, entry);
   });
 
-  it("retargets descendant extraction and icon paths when the archive moves", async () => {
+  it("retargets descendant extraction and icon paths when the archive moves", () => {
     const entry = firstFile(view.entries);
     const nextPath = path.join(path.dirname(fixture), "renamed.tar");
     const directory = view.entries[0];

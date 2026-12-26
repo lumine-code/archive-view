@@ -49,11 +49,7 @@ describe("ArchiveEditorView", () => {
       const lease = archiveEditorView.onDidChangeMetadata(changed);
       try {
         archiveEditorView.createTreeEntries(archiveEditorView.entries.map((entry) => entry.entry));
-        assert.ok(
-          changed.mock.calls.some((call) =>
-            require("node:util").isDeepStrictEqual(call.arguments, []),
-          ),
-        );
+        globalThis.assertCalledWith(changed);
         lease.dispose();
         changed.mock.resetCalls();
         archiveEditorView.createTreeEntries(archiveEditorView.entries.map((entry) => entry.entry));
