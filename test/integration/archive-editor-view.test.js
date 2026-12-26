@@ -1,22 +1,21 @@
+const { describe, beforeEach, it, afterEach } = require("node:test");
+const assert = require("node:assert/strict");
 const { Disposable, Icon } = require("lumine");
 const fs = require("node:fs");
 const path = require("node:path");
 
 async function condition(handler) {
-  if (jasmine.isSpy(window.setTimeout)) {
-    jasmine.useRealClock();
-  }
   return conditionPromise(handler);
 }
 
 describe("ArchiveEditorView", () => {
   let archiveEditorView, onDidChangeCallback;
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     lumine.config.set("core.closeDeletedFileTabs", false);
     // archive-view watches its file via the core `watchFile` helper. Stub it to
     // capture the callbacks so the tests can drive file events synchronously.
-    spyOn(lumine.fileWatchClient, "watchFile").and.callFake(function (filePath) {
+    t.mock.method(lumine.fileWatchClient, "watchFile", function (filePath) {
       const isTar = /\.tar$/.test(filePath);
       return {
         path: filePath,
@@ -41,51 +40,55 @@ describe("ArchiveEditorView", () => {
   });
 
   describe(".constructor()", () => {
-    it("reports all loaded archive entries and invalidates even if counts stay the same", async () => {
+    it("reports all loaded archive entries and invalidates even if counts stay the same", async (t) => {
       await condition(() => archiveEditorView.loaded);
       const rows = archiveEditorView.getMetadata()[0].rows;
-      expect(rows.find((row) => row.id === "files").value).toBe(3);
-      expect(rows.find((row) => row.id === "directories").value).toBe(6);
-      const changed = jasmine.createSpy("archive metadata changed");
+      assert.equal(rows.find((row) => row.id === "files").value, 3);
+      assert.equal(rows.find((row) => row.id === "directories").value, 6);
+      const changed = t.mock.fn();
       const lease = archiveEditorView.onDidChangeMetadata(changed);
       try {
         archiveEditorView.createTreeEntries(archiveEditorView.entries.map((entry) => entry.entry));
-        expect(changed).toHaveBeenCalledWith();
+        assert.ok(
+          changed.mock.calls.some((call) =>
+            require("node:util").isDeepStrictEqual(call.arguments, []),
+          ),
+        );
         lease.dispose();
-        changed.calls.reset();
+        changed.mock.resetCalls();
         archiveEditorView.createTreeEntries(archiveEditorView.entries.map((entry) => entry.entry));
-        expect(changed).not.toHaveBeenCalled();
+        assert.equal(changed.mock.callCount(), 0);
       } finally {
         lease.dispose();
       }
     });
     it("displays the files and folders in the archive file", async () => {
-      expect(archiveEditorView.element).toExist();
+      assert.ok(archiveEditorView.element instanceof HTMLElement);
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
 
       const directoryElements = archiveEditorView.element.querySelectorAll(".directory");
-      expect(directoryElements.length).toBe(6);
-      expect(directoryElements[0].textContent).toBe("d1");
-      expect(directoryElements[1].textContent).toBe("d2");
-      expect(directoryElements[2].textContent).toBe("d3");
-      expect(directoryElements[3].textContent).toBe("d4");
-      expect(directoryElements[4].textContent).toBe("da");
-      expect(directoryElements[5].textContent).toBe("db");
+      assert.equal(directoryElements.length, 6);
+      assert.equal(directoryElements[0].textContent, "d1");
+      assert.equal(directoryElements[1].textContent, "d2");
+      assert.equal(directoryElements[2].textContent, "d3");
+      assert.equal(directoryElements[3].textContent, "d4");
+      assert.equal(directoryElements[4].textContent, "da");
+      assert.equal(directoryElements[5].textContent, "db");
 
       const fileElements = archiveEditorView.element.querySelectorAll(".file");
-      expect(fileElements.length).toBe(3);
-      expect(fileElements[0].textContent).toBe("f1.txt");
-      expect(fileElements[1].textContent).toBe("f2.txt");
-      expect(fileElements[2].textContent).toBe("fa.txt");
+      assert.equal(fileElements.length, 3);
+      assert.equal(fileElements[0].textContent, "f1.txt");
+      assert.equal(fileElements[1].textContent, "f2.txt");
+      assert.equal(fileElements[2].textContent, "fa.txt");
     });
 
     it("does not select a file", async () => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
-      expect(archiveEditorView.element.querySelector(".selected")).toBe(null);
+      assert.equal(archiveEditorView.element.querySelector(".selected"), null);
     });
 
     it("keeps context hover on the corresponding full-width archive row", async () => {
-      jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+      window.attachToDOM(lumine.views.getView(lumine.workspace));
       await condition(() => archiveEditorView.loaded);
       const { element, refs } = archiveEditorView;
       const directory = refs.tree.querySelector(".list-nested-item");
@@ -94,20 +97,24 @@ describe("ArchiveEditorView", () => {
 
       file.setAttribute("data-context-menu-hover", "");
       directory.setAttribute("data-context-menu-hover", "");
-      expect(getComputedStyle(file, "::before").content).toBe('""');
-      expect(getComputedStyle(header, "::after").content).toBe("none");
+      assert.equal(getComputedStyle(file, "::before").content, '""');
+      assert.equal(getComputedStyle(header, "::after").content, "none");
       file.removeAttribute("data-context-menu-hover");
 
       header.setAttribute("data-context-menu-hover", "");
       const highlight = getComputedStyle(header, "::after");
-      expect(highlight.content).toBe('""');
-      expect(highlight.left).toBe("0px");
-      expect(highlight.right).toBe("0px");
-      expect(parseFloat(highlight.width)).toBeNear(element.clientWidth);
-      expect(parseFloat(highlight.top) + element.getBoundingClientRect().top).toBeNear(
-        directory.getBoundingClientRect().top,
+      assert.equal(highlight.content, '""');
+      assert.equal(highlight.left, "0px");
+      assert.equal(highlight.right, "0px");
+      assert.ok(Math.abs(parseFloat(highlight.width) - element.clientWidth) <= 1);
+      assert.ok(
+        Math.abs(
+          parseFloat(highlight.top) +
+            element.getBoundingClientRect().top -
+            directory.getBoundingClientRect().top,
+        ) <= 1,
       );
-      expect(getComputedStyle(file, "::before").content).toBe("none");
+      assert.equal(getComputedStyle(file, "::before").content, "none");
     });
   });
 
@@ -115,14 +122,14 @@ describe("ArchiveEditorView", () => {
     it("returns a new ArchiveEditorView for the same file", () => {
       const newArchiveView = archiveEditorView.copy();
       try {
-        expect(newArchiveView.getPath()).toBe(archiveEditorView.getPath());
+        assert.equal(newArchiveView.getPath(), archiveEditorView.getPath());
       } finally {
         newArchiveView.destroy();
       }
     });
 
-    it("copies the loaded tree and local selection without rereading or owning its sibling DOM", async () => {
-      jasmine.attachToDOM(lumine.workspace.getElement());
+    it("copies the loaded tree and local selection without rereading or owning its sibling DOM", async (t) => {
+      window.attachToDOM(lumine.workspace.getElement());
       await condition(() => archiveEditorView.loaded);
       const sourceDirectory = archiveEditorView.entries[0];
       sourceDirectory.element.classList.add("collapsed");
@@ -135,34 +142,34 @@ describe("ArchiveEditorView", () => {
       const sourceFile = findFile(archiveEditorView.entries);
       archiveEditorView.selectedFile = sourceFile;
       sourceFile.element.classList.add("selected");
-      const listing = spyOn(require("../lib/archive"), "list").and.callThrough();
+      const listing = t.mock.method(require("../../lib/archive"), "list");
       const copy = archiveEditorView.copy();
       try {
-        expect(listing).not.toHaveBeenCalled();
-        expect(copy.selectedFile.entry.getPath()).toBe(sourceFile.entry.getPath());
-        expect(copy.selectedFile).not.toBe(sourceFile);
-        expect(copy.entries[0].element.classList.contains("collapsed")).toBe(true);
+        assert.equal(listing.mock.callCount(), 0);
+        assert.equal(copy.selectedFile.entry.getPath(), sourceFile.entry.getPath());
+        assert.notEqual(copy.selectedFile, sourceFile);
+        assert.equal(copy.entries[0].element.classList.contains("collapsed"), true);
         copy.entries[0].element.classList.remove("collapsed");
-        expect(sourceDirectory.element.classList.contains("collapsed")).toBe(true);
+        assert.equal(sourceDirectory.element.classList.contains("collapsed"), true);
         archiveEditorView.destroy();
-        expect(copy.destroyed).toBe(false);
-        expect(copy.entries[0].destroyed).toBe(false);
+        assert.equal(copy.destroyed, false);
+        assert.equal(copy.entries[0].destroyed, false);
       } finally {
         copy.destroy();
       }
     });
 
     it("preserves the viewport through consecutive copies before the first paint", async () => {
-      jasmine.attachToDOM(lumine.workspace.getElement());
+      window.attachToDOM(lumine.workspace.getElement());
       await condition(() => archiveEditorView.loaded);
       const style = document.createElement("style");
       style.textContent =
         ".archive-editor { height: 100px !important; max-height: 100px; overflow: auto; } .archive-editor > ol { min-height: 1200px; }";
-      jasmine.attachToDOM(style);
+      window.attachToDOM(style);
       archiveEditorView.refs.tree.style.minHeight = "1200px";
       archiveEditorView.element.style.height = "100px";
       archiveEditorView.element.scrollTop = 75;
-      expect(archiveEditorView.element.scrollTop).toBe(75);
+      assert.equal(archiveEditorView.element.scrollTop, 75);
       const { item: first } = await lumine.workspace.copyPaneItem(archiveEditorView, {
         splitDirection: "right",
       });
@@ -174,8 +181,8 @@ describe("ArchiveEditorView", () => {
         first.element.style.height = second.element.style.height = "100px";
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
-        expect(first.element.scrollTop).toBe(75);
-        expect(second.element.scrollTop).toBe(75);
+        assert.equal(first.element.scrollTop, 75);
+        assert.equal(second.element.scrollTop, 75);
       } finally {
         first.destroy();
         second.destroy();
@@ -184,39 +191,39 @@ describe("ArchiveEditorView", () => {
   });
 
   describe(".destroy()", () => {
-    it("ignores an archive listing that completes after a copied view is destroyed", () => {
+    it("ignores an archive listing that completes after a copied view is destroyed", (t) => {
       let completeListing;
-      spyOn(require("../lib/archive"), "list").and.callFake((_path, _options, callback) => {
+      t.mock.method(require("../../lib/archive"), "list", (_path, _options, callback) => {
         completeListing = callback;
       });
       const copy = archiveEditorView.copy();
-      spyOn(copy, "createTreeEntries");
+      t.mock.method(copy, "createTreeEntries", () => {});
       copy.destroy();
       completeListing(null, []);
-      expect(copy.createTreeEntries).not.toHaveBeenCalled();
+      assert.equal(copy.createTreeEntries.mock.callCount(), 0);
     });
   });
 
   describe(".refresh()", () => {
     it("preserves the scroll offset when refreshing a copy of the same archive", async () => {
-      jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+      window.attachToDOM(lumine.views.getView(lumine.workspace));
       const copy = archiveEditorView.copy();
       try {
         await lumine.workspace.open(copy);
-        expect(await copy.refresh()).toBe(true);
+        assert.equal(await copy.refresh(), true);
         const element = copy.element;
         const tree = copy.refs.tree;
         tree.style.minHeight = "1200px";
         element.style.height = "100px";
         element.scrollTop = 75;
         const scrollTop = element.scrollTop;
-        expect(scrollTop).toBeGreaterThan(0);
+        assert.ok(scrollTop > 0);
 
-        expect(await copy.refresh()).toBe(true);
+        assert.equal(await copy.refresh(), true);
 
-        expect(copy.element).toBe(element);
-        expect(copy.refs.tree).toBe(tree);
-        expect(element.scrollTop).toBe(scrollTop);
+        assert.equal(copy.element, element);
+        assert.equal(copy.refs.tree, tree);
+        assert.equal(element.scrollTop, scrollTop);
       } finally {
         copy.destroy();
       }
@@ -225,7 +232,7 @@ describe("ArchiveEditorView", () => {
 
   describe("archive summary", () => {
     beforeEach(async () => {
-      jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+      window.attachToDOM(lumine.views.getView(lumine.workspace));
       await lumine.packages.activatePackage("status-bar");
       await lumine.workspace.open("multiple-entries.zip");
       archiveEditorView = lumine.workspace.getActivePaneItem();
@@ -235,12 +242,12 @@ describe("ArchiveEditorView", () => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
       await condition(() => document.querySelector("status-bar .archive-status") != null);
       const status = document.querySelector("status-bar .archive-status");
-      expect(archiveEditorView.element.querySelector(".panel-heading")).toBe(null);
-      expect(status).not.toBe(null);
-      expect(status.textContent).toBe("704 bytes with 4 files and 1 folder");
+      assert.equal(archiveEditorView.element.querySelector(".panel-heading"), null);
+      assert.notEqual(status, null);
+      assert.equal(status.textContent, "704 bytes with 4 files and 1 folder");
 
       await lumine.workspace.open();
-      expect(status.style.display).toBe("none");
+      assert.equal(status.style.display, "none");
     });
   });
 
@@ -256,33 +263,33 @@ describe("ArchiveEditorView", () => {
 
     it("selects the next/previous file", async () => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
-      expect(archiveEditorView.element).toBeDefined();
-      dispatch("core:move-down") && expect(selectedEntry).toBe("f1.txt");
-      dispatch("core:move-down") && expect(selectedEntry).toBe("f2.txt");
-      dispatch("core:move-down") && expect(selectedEntry).toBe("fa.txt");
-      dispatch("core:move-down") && expect(selectedEntry).toBe("fa.txt");
-      dispatch("core:move-up") && expect(selectedEntry).toBe("f2.txt");
-      dispatch("core:move-up") && expect(selectedEntry).toBe("f1.txt");
+      assert.notEqual(archiveEditorView.element, undefined);
+      dispatch("core:move-down") && assert.equal(selectedEntry, "f1.txt");
+      dispatch("core:move-down") && assert.equal(selectedEntry, "f2.txt");
+      dispatch("core:move-down") && assert.equal(selectedEntry, "fa.txt");
+      dispatch("core:move-down") && assert.equal(selectedEntry, "fa.txt");
+      dispatch("core:move-up") && assert.equal(selectedEntry, "f2.txt");
+      dispatch("core:move-up") && assert.equal(selectedEntry, "f1.txt");
     });
 
     it("selects the last file when moving up without a selection", async () => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
       dispatch("core:move-up");
-      expect(selectedEntry).toBe("fa.txt");
+      assert.equal(selectedEntry, "fa.txt");
     });
   });
 
   describe("when the archive background is clicked", () => {
-    it("clears the keyboard selection", async () => {
+    it("clears the keyboard selection", async (t) => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
       lumine.commands.dispatch(archiveEditorView.element, "core:move-down");
-      expect(archiveEditorView.element.querySelector(".selected").textContent).toBe("f1.txt");
-      spyOn(archiveEditorView.element, "focus");
+      assert.equal(archiveEditorView.element.querySelector(".selected").textContent, "f1.txt");
+      t.mock.method(archiveEditorView.element, "focus", () => {});
 
       archiveEditorView.refs.tree.click();
 
-      expect(archiveEditorView.element.querySelector(".selected")).toBe(null);
-      expect(archiveEditorView.element.focus).toHaveBeenCalled();
+      assert.equal(archiveEditorView.element.querySelector(".selected"), null);
+      assert.ok(archiveEditorView.element.focus.mock.callCount() > 0);
     });
   });
 
@@ -290,10 +297,10 @@ describe("ArchiveEditorView", () => {
     it("copies the contents to a temp file and opens it in a new editor", async () => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
       archiveEditorView.element.querySelectorAll(".file")[2].click();
-      expect(archiveEditorView.element.querySelector(".selected")).toBe(null);
+      assert.equal(archiveEditorView.element.querySelector(".selected"), null);
       await condition(() => lumine.workspace.getActivePane().getItems().length > 1);
-      expect(lumine.workspace.getActivePaneItem().getText()).toBe("hey there\n");
-      expect(lumine.workspace.getActivePaneItem().getTitle()).toBe("fa.txt");
+      assert.equal(lumine.workspace.getActivePaneItem().getText(), "hey there\n");
+      assert.equal(lumine.workspace.getActivePaneItem().getTitle(), "fa.txt");
     });
   });
 
@@ -301,11 +308,11 @@ describe("ArchiveEditorView", () => {
     it("collapses/expands itself", async () => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
       let directory = archiveEditorView.element.querySelectorAll(".list-nested-item.entry")[0];
-      expect(directory.classList.contains("collapsed")).toBeFalsy();
+      assert.ok(!directory.classList.contains("collapsed"));
       directory.querySelector(".list-item").click();
-      expect(directory.classList.contains("collapsed")).toBeTruthy();
+      assert.ok(directory.classList.contains("collapsed"));
       directory.querySelector(".list-item").click();
-      expect(directory.classList.contains("collapsed")).toBeFalsy();
+      assert.ok(!directory.classList.contains("collapsed"));
     });
   });
 
@@ -318,29 +325,29 @@ describe("ArchiveEditorView", () => {
         "core:confirm",
       );
       await condition(() => lumine.workspace.getActivePane().getItems().length > 1);
-      expect(lumine.workspace.getActivePaneItem().getText()).toBe("");
-      expect(lumine.workspace.getActivePaneItem().getTitle()).toBe("f1.txt");
+      assert.equal(lumine.workspace.getActivePaneItem().getText(), "");
+      assert.equal(lumine.workspace.getActivePaneItem().getTitle(), "f1.txt");
     });
   });
 
   describe("when the file is modified", () => {
-    it("refreshes the view", async () => {
+    it("refreshes the view", async (t) => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
-      spyOn(archiveEditorView, "refresh");
+      t.mock.method(archiveEditorView, "refresh", () => {});
       onDidChangeCallback();
-      expect(archiveEditorView.refresh).toHaveBeenCalled();
+      assert.ok(archiveEditorView.refresh.mock.callCount() > 0);
     });
   });
 
   describe("when the editor moves the file", () => {
-    it("refreshes the view and updates the title", async () => {
+    it("refreshes the view and updates the title", async (t) => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
-      spyOn(archiveEditorView, "refresh").and.callThrough();
+      t.mock.method(archiveEditorView, "refresh");
       // The view's contract on rename is to refresh and notify title observers
       // (via `did-change-title`); it is the tab bar, not the view, that calls
       // `getTitle`. Assert the notification the view is actually responsible
       // for so the spec does not depend on external UI being present.
-      const didChangeTitle = jasmine.createSpy("didChangeTitle");
+      const didChangeTitle = t.mock.fn();
       archiveEditorView.onDidChangeTitle(didChangeTitle);
       const oldPath = archiveEditorView.getPath();
       const newPath = path.join(path.dirname(oldPath), "moved.tar");
@@ -350,8 +357,8 @@ describe("ArchiveEditorView", () => {
       fs.renameSync(oldPath, newPath);
       try {
         await move.complete([rename]);
-        expect(archiveEditorView.refresh).toHaveBeenCalled();
-        expect(didChangeTitle).toHaveBeenCalled();
+        assert.ok(archiveEditorView.refresh.mock.callCount() > 0);
+        assert.ok(didChangeTitle.mock.callCount() > 0);
       } finally {
         fs.renameSync(newPath, oldPath);
       }
@@ -359,29 +366,29 @@ describe("ArchiveEditorView", () => {
   });
 
   describe("when the file is removed", () => {
-    it("keeps the view open and reports removed", async () => {
+    it("keeps the view open and reports removed", async (t) => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
       const states = [];
       archiveEditorView.onDidChangeFileState((state) => states.push(state));
-      expect(lumine.workspace.getActivePane().getItems().length).toBe(1);
-      const exists = spyOn(fs, "existsSync").and.returnValue(false);
+      assert.equal(lumine.workspace.getActivePane().getItems().length, 1);
+      const exists = t.mock.method(fs, "existsSync", () => false);
       onDidChangeCallback([{ action: "deleted", path: archiveEditorView.getPath() }]);
-      expect(lumine.workspace.getActivePaneItem()).toBe(archiveEditorView);
-      expect(archiveEditorView.getFileState()).toBe("removed");
-      expect(states).toEqual(["removed"]);
+      assert.equal(lumine.workspace.getActivePaneItem(), archiveEditorView);
+      assert.equal(archiveEditorView.getFileState(), "removed");
+      assert.deepEqual(states, ["removed"]);
 
-      exists.and.callThrough();
+      exists.mock.restore();
       onDidChangeCallback([{ action: "created", path: archiveEditorView.getPath() }]);
-      expect(archiveEditorView.getFileState()).toBe("unmodified");
-      expect(states).toEqual(["removed", "unmodified"]);
+      assert.equal(archiveEditorView.getFileState(), "unmodified");
+      assert.deepEqual(states, ["removed", "unmodified"]);
     });
 
-    it("destroys the view when core.closeDeletedFileTabs is enabled", async () => {
+    it("destroys the view when core.closeDeletedFileTabs is enabled", async (t) => {
       await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
       lumine.config.set("core.closeDeletedFileTabs", true);
-      spyOn(fs, "existsSync").and.returnValue(false);
+      t.mock.method(fs, "existsSync", () => false);
       onDidChangeCallback([{ action: "deleted", path: archiveEditorView.getPath() }]);
-      expect(lumine.workspace.getActivePaneItem()).toBeUndefined();
+      assert.equal(lumine.workspace.getActivePaneItem(), undefined);
     });
   });
 
@@ -389,12 +396,12 @@ describe("ArchiveEditorView", () => {
     beforeEach(async () => {
       await lumine.workspace.open("invalid.zip");
       archiveEditorView = lumine.workspace.getActivePaneItem();
-      jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+      window.attachToDOM(lumine.views.getView(lumine.workspace));
     });
 
     it("shows the error", async () => {
       await condition(() => archiveEditorView.refs.errorMessage.offsetHeight > 0);
-      expect(archiveEditorView.refs.errorMessage.textContent.length).toBeGreaterThan(0);
+      assert.ok(archiveEditorView.refs.errorMessage.textContent.length > 0);
     });
   });
 
@@ -413,7 +420,7 @@ describe("ArchiveEditorView", () => {
     async function openFile() {
       await lumine.workspace.open("file-icons.zip");
       archiveEditorView = lumine.workspace.getActivePaneItem();
-      jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+      window.attachToDOM(lumine.views.getView(lumine.workspace));
     }
 
     describe("Class handling", () => {
@@ -427,13 +434,16 @@ describe("ArchiveEditorView", () => {
       }
 
       function checkMultiClass() {
-        expect(findEntryContainingText("adobe.pdf").querySelector(".file.icon").className).toBe(
+        assert.equal(
+          findEntryContainingText("adobe.pdf").querySelector(".file.icon").className,
           "file icon text pdf-icon document",
         );
-        expect(findEntryContainingText("spacer.gif").querySelector(".file.icon").className).toBe(
+        assert.equal(
+          findEntryContainingText("spacer.gif").querySelector(".file.icon").className,
           "file icon binary gif-icon image",
         );
-        expect(findEntryContainingText("font.ttf").querySelector(".file.icon").className).toBe(
+        assert.equal(
+          findEntryContainingText("font.ttf").querySelector(".file.icon").className,
           "file icon binary ttf-icon font",
         );
       }
@@ -441,15 +451,19 @@ describe("ArchiveEditorView", () => {
       it("displays default file-icons", async () => {
         await openFile();
         await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
-        expect(
-          findEntryContainingText("adobe.pdf").querySelector(".file.icon.icon-file-pdf"),
-        ).toExist();
-        expect(
-          findEntryContainingText("spacer.gif").querySelector(".file.icon.icon-file-media"),
-        ).toExist();
-        expect(
-          findEntryContainingText("sunn.o").querySelector(".file.icon.icon-file-binary"),
-        ).toExist();
+        assert.ok(
+          findEntryContainingText("adobe.pdf").querySelector(".file.icon.icon-file-pdf") instanceof
+            HTMLElement,
+        );
+        assert.ok(
+          findEntryContainingText("spacer.gif").querySelector(
+            ".file.icon.icon-file-media",
+          ) instanceof HTMLElement,
+        );
+        assert.ok(
+          findEntryContainingText("sunn.o").querySelector(".file.icon.icon-file-binary") instanceof
+            HTMLElement,
+        );
       });
 
       it("allows multiple classes to be passed", async () => {
@@ -494,7 +508,7 @@ describe("ArchiveEditorView", () => {
         await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
         const icons =
           findEntryContainingText("adobe.pdf").querySelectorAll(".file.icon-archive-view");
-        expect(icons.length).not.toBe(0);
+        assert.notEqual(icons.length, 0);
       });
 
       // Archive entries never carried these before, so the CSS conventions
@@ -503,8 +517,8 @@ describe("ArchiveEditorView", () => {
         await openFile();
         await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
         const icon = findEntryContainingText("adobe.pdf").querySelector(".file.icon");
-        expect(icon.dataset.name).toBe("adobe.pdf");
-        expect(icon.dataset.path).toContain("adobe.pdf");
+        assert.equal(icon.dataset.name, "adobe.pdf");
+        assert.ok(icon.dataset.path.includes("adobe.pdf"));
       });
 
       // Installing a provider used to leave an already-open archive stale
@@ -513,7 +527,10 @@ describe("ArchiveEditorView", () => {
         await openFile();
         await condition(() => archiveEditorView.element.querySelectorAll(".entry").length > 0);
         provideIcons(() => Icon.classes(["late-arrival"]));
-        expect(findEntryContainingText("adobe.pdf").querySelector(".file.late-arrival")).toExist();
+        assert.ok(
+          findEntryContainingText("adobe.pdf").querySelector(".file.late-arrival") instanceof
+            HTMLElement,
+        );
       });
     });
   });

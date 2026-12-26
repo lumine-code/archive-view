@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -9,7 +11,7 @@ describe("Archive opener extension casing", () => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "archive-view-case-"));
     paths = [];
     await lumine.packages.activatePackage("archive-view");
-    ArchiveEditorView = require("../lib/archive-editor-view");
+    ArchiveEditorView = require("../../lib/archive-editor-view");
   });
   afterEach(async () => {
     for (const item of lumine.workspace.getPaneItems().slice()) item.destroy();
@@ -21,12 +23,15 @@ describe("Archive opener extension casing", () => {
     [
       ".zip",
       ".ZIP",
-      () => fs.readFileSync(path.join(__dirname, "fixtures", "multiple-entries.zip")),
+      () => fs.readFileSync(path.join(__dirname, "../../spec", "fixtures", "multiple-entries.zip")),
     ],
     [
       ".tar.gz",
       ".TAR.GZ",
-      () => zlib.gzipSync(fs.readFileSync(path.join(__dirname, "fixtures", "nested.tar"))),
+      () =>
+        zlib.gzipSync(
+          fs.readFileSync(path.join(__dirname, "../../spec", "fixtures", "nested.tar")),
+        ),
     ],
   ]) {
     it(`opens real ${upper} data in the archive browser like ${lower}`, async () => {
@@ -37,15 +42,15 @@ describe("Archive opener extension casing", () => {
       fs.writeFileSync(original, bytes);
       fs.writeFileSync(target, bytes);
       const first = await lumine.workspace.open(original);
-      expect(first instanceof ArchiveEditorView).toBe(true);
+      assert.equal(first instanceof ArchiveEditorView, true);
       await first.refresh();
       const second = await lumine.workspace.open(target);
-      expect(second instanceof ArchiveEditorView).toBe(true);
+      assert.equal(second instanceof ArchiveEditorView, true);
       if (second instanceof ArchiveEditorView) {
         await second.refresh();
-        expect(second.loaded).toBe(true);
-        expect(second.getSummary()).toBe(first.getSummary());
-        expect(second.getPath()).toBe(target);
+        assert.equal(second.loaded, true);
+        assert.equal(second.getSummary(), first.getSummary());
+        assert.equal(second.getPath(), target);
       }
     });
   }

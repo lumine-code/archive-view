@@ -1,11 +1,14 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { pipeline } = require("node:stream/promises");
 
 describe("archive entry lifetime", () => {
+  let mocks;
   let view, archive, decoder, FileView, DirectoryView, temp, directories;
-  const fixture = path.join(__dirname, "fixtures", "nested.tar");
+  const fixture = path.join(__dirname, "../../spec", "fixtures", "nested.tar");
 
   const firstFile = (entries) => {
     for (const entry of entries) {
@@ -24,7 +27,7 @@ describe("archive entry lifetime", () => {
   };
 
   function recordExtractionDirectory() {
-    spyOn(temp, "mkdir").and.callFake((_prefix, callback) => {
+    mocks.method(temp, "mkdir", (_prefix, callback) => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-archive-view-"));
       directories.push(directory);
       callback(null, directory);
@@ -32,7 +35,7 @@ describe("archive entry lifetime", () => {
   }
 
   function writeEntry(contents) {
-    return spyOn(decoder, "pipeFile").and.callFake((_path, _entry, output, { signal }) =>
+    return mocks.method(decoder, "pipeFile", (_path, _entry, output, { signal }) =>
       pipeline([Buffer.from(contents)], output, { signal }),
     );
   }
@@ -40,7 +43,7 @@ describe("archive entry lifetime", () => {
   function holdEntry(firstChunk) {
     const entered = deferred();
     const tail = deferred();
-    spyOn(decoder, "pipeFile").and.callFake((_path, _entry, output, { signal }) =>
+    mocks.method(decoder, "pipeFile", (_path, _entry, output, { signal }) =>
       pipeline(
         async function* () {
           if (firstChunk) yield Buffer.from(firstChunk);
@@ -54,14 +57,15 @@ describe("archive entry lifetime", () => {
     return { entered: entered.promise, finish: tail.resolve };
   }
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
+    mocks = t.mock;
+
     directories = [];
     await lumine.packages.activatePackage("archive-view");
-    archive = require("../lib/archive");
+    archive = require("../../lib/archive");
     decoder = await archive.load();
-    FileView = require("../lib/file-view");
-    DirectoryView = require("../lib/directory-view");
+    FileView = require("../../lib/file-view");
+    DirectoryView = require("../../lib/directory-view");
     temp = require("@lumine-code/fs-temp");
     view = await lumine.workspace.open(fixture);
     await conditionPromise(() => view.entries.length > 0);
@@ -88,35 +92,35 @@ describe("archive entry lifetime", () => {
     }
   });
 
-  it("ignores a late decoder failure from a retired nested entry", async () => {
+  it("ignores a late decoder failure from a retired nested entry", async (t) => {
     const entry = firstFile(view.entries);
     const loading = deferred();
-    spyOn(archive, "load").and.returnValue(loading.promise);
-    const mkdir = spyOn(temp, "mkdir");
-    const open = spyOn(lumine.workspace, "open");
-    const errors = spyOn(console, "error");
+    t.mock.method(archive, "load", () => loading.promise);
+    const mkdir = t.mock.method(temp, "mkdir", () => {});
+    const open = t.mock.method(lumine.workspace, "open", () => {});
+    const errors = t.mock.method(console, "error", () => {});
     const extraction = entry.openFile();
     view.entries[0].destroy();
     loading.reject(new Error("Old archive failed"));
-    expect(await extraction).toBe(false);
-    expect(mkdir).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
-    expect(errors).not.toHaveBeenCalled();
-    expect(entry.destroyed).toBe(true);
+    assert.equal(await extraction, false);
+    assert.equal(mkdir.mock.callCount(), 0);
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(errors.mock.callCount(), 0);
+    assert.equal(entry.destroyed, true);
   });
 
-  it("rejects a name outside the extraction directory before opening a destination", async () => {
+  it("rejects a name outside the extraction directory before opening a destination", async (t) => {
     const entry = firstFile(view.entries);
-    spyOn(entry.entry, "getName").and.returnValue("../outside");
-    const mkdir = spyOn(temp, "mkdir");
-    const pipe = spyOn(decoder, "pipeFile");
-    const errors = spyOn(entry, "logError");
+    t.mock.method(entry.entry, "getName", () => "../outside");
+    const mkdir = t.mock.method(temp, "mkdir", () => {});
+    const pipe = t.mock.method(decoder, "pipeFile", () => {});
+    const errors = t.mock.method(entry, "logError", () => {});
 
-    expect(await entry.openFile()).toBe(false);
-    expect(mkdir).not.toHaveBeenCalled();
-    expect(pipe).not.toHaveBeenCalled();
-    expect(errors).toHaveBeenCalledTimes(1);
-    expect(errors.calls.mostRecent().args[1].message).toBe("Invalid archive entry filename");
+    assert.equal(await entry.openFile(), false);
+    assert.equal(mkdir.mock.callCount(), 0);
+    assert.equal(pipe.mock.callCount(), 0);
+    assert.equal(errors.mock.callCount(), 1);
+    assert.equal(errors.mock.calls.at(-1).arguments[1].message, "Invalid archive entry filename");
   });
 
   it("aborts an earlier extraction immediately even when replacement is later cancelled", async () => {
@@ -127,66 +131,64 @@ describe("archive entry lifetime", () => {
     const { signal } = await entered;
     const controller = new AbortController();
     const replacement = view.replaceArchive(
-      path.join(__dirname, "fixtures", "multiple-entries.zip"),
+      path.join(__dirname, "../../spec", "fixtures", "multiple-entries.zip"),
       { signal: controller.signal },
     );
-    expect(signal.aborted).toBe(true);
+    assert.equal(signal.aborted, true);
     controller.abort();
-    await expectAsync(replacement).toBeRejectedWith(
-      jasmine.objectContaining({ name: "AbortError" }),
-    );
+    await assert.rejects(replacement, { name: "AbortError" });
     finish("old content");
-    expect(await extraction).toBe(false);
-    expect(entry.destroyed).toBe(false);
-    expect(fs.existsSync(directories[0])).toBe(false);
+    assert.equal(await extraction, false);
+    assert.equal(entry.destroyed, false);
+    assert.equal(fs.existsSync(directories[0]), false);
   });
 
-  it("aborts a retired entry during streaming and removes the partial output", async () => {
+  it("aborts a retired entry during streaming and removes the partial output", async (t) => {
     const entry = firstFile(view.entries);
     const { entered, finish } = holdEntry("first chunk");
     recordExtractionDirectory();
-    const open = spyOn(lumine.workspace, "open");
-    const errors = spyOn(console, "error");
+    const open = t.mock.method(lumine.workspace, "open", () => {});
+    const errors = t.mock.method(console, "error", () => {});
     const extraction = entry.openFile();
     const { output, signal } = await entered;
     try {
       await conditionPromise(() => output.bytesWritten > 0);
-      expect(fs.readFileSync(output.path, "utf8")).toBe("first chunk");
+      assert.equal(fs.readFileSync(output.path, "utf8"), "first chunk");
       entry.destroy();
-      expect(signal.aborted).toBe(true);
+      assert.equal(signal.aborted, true);
     } finally {
       finish("last chunk");
     }
-    expect(await extraction).toBe(false);
-    expect(open).not.toHaveBeenCalled();
-    expect(errors).not.toHaveBeenCalled();
-    expect(fs.existsSync(directories[0])).toBe(false);
+    assert.equal(await extraction, false);
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(errors.mock.callCount(), 0);
+    assert.equal(fs.existsSync(directories[0]), false);
   });
 
-  it("opens extracted data beside the archive after focus returns to the main window", async () => {
+  it("opens extracted data beside the archive after focus returns to the main window", async (t) => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    window.attachToDOM(workspace.getElement());
     const pane = workspace.paneForItem(view);
     const auxiliary = await workspace.detachPane(pane);
-    expect(pane.getContainer().getWindow()).toBe(auxiliary);
+    assert.equal(pane.getContainer().getWindow(), auxiliary);
     const entry = firstFile(view.entries);
     const { entered, finish } = holdEntry();
     recordExtractionDirectory();
-    const open = spyOn(workspace, "open").and.resolveTo({});
+    const open = t.mock.method(workspace, "open", async () => ({}));
     const extraction = entry.openFile();
     await entered;
     workspace.getMainWindow().getEditorContainer().getActivePane().activate();
     finish("extracted content");
 
-    expect(await extraction).toBe(true);
-    const [extractedPath, options] = open.calls.mostRecent().args;
-    expect(options.pane).toBe(pane);
-    expect(fs.readFileSync(extractedPath, "utf8")).toBe("extracted content");
+    assert.equal(await extraction, true);
+    const [extractedPath, options] = open.mock.calls.at(-1).arguments;
+    assert.equal(options.pane, pane);
+    assert.equal(fs.readFileSync(extractedPath, "utf8"), "extracted content");
   });
 
   it("cancels a streaming extraction when its pane changes windows", async () => {
     const workspace = lumine.workspace;
-    jasmine.attachToDOM(workspace.getElement());
+    window.attachToDOM(workspace.getElement());
     const pane = workspace.paneForItem(view);
     const entry = firstFile(view.entries);
     const { entered, finish } = holdEntry();
@@ -195,38 +197,41 @@ describe("archive entry lifetime", () => {
     const { signal } = await entered;
     try {
       const auxiliary = await workspace.detachPane(pane);
-      expect(workspace.paneForItem(view)).toBe(pane);
-      expect(pane.getContainer().getWindow()).toBe(auxiliary);
-      expect(signal.aborted).toBe(true);
+      assert.equal(workspace.paneForItem(view), pane);
+      assert.equal(pane.getContainer().getWindow(), auxiliary);
+      assert.equal(signal.aborted, true);
     } finally {
       finish("cancelled content");
     }
 
-    expect(await extraction).toBe(false);
-    expect(fs.existsSync(directories[0])).toBe(false);
+    assert.equal(await extraction, false);
+    assert.equal(fs.existsSync(directories[0]), false);
   });
 
-  it("cancels an unfinished workspace open and removes its file when the archive leaves its pane", async () => {
+  it("cancels an unfinished workspace open and removes its file when the archive leaves its pane", async (t) => {
     const workspace = lumine.workspace;
     const pane = workspace.paneForItem(view);
     const entry = firstFile(view.entries);
     writeEntry("cancelled content");
     recordExtractionDirectory();
     const opening = deferred();
-    const open = spyOn(workspace, "open").and.returnValue(opening.promise);
+    const open = t.mock.method(workspace, "open", () => opening.promise);
     const extraction = entry.openFile();
     try {
-      await conditionPromise(() => open.calls.any(), "archive extraction awaiting workspace open");
-      const [extractedPath, { signal }] = open.calls.mostRecent().args;
-      expect(fs.existsSync(extractedPath)).toBe(true);
+      await conditionPromise(
+        () => open.mock.callCount() > 0,
+        "archive extraction awaiting workspace open",
+      );
+      const [extractedPath, { signal }] = open.mock.calls.at(-1).arguments;
+      assert.equal(fs.existsSync(extractedPath), true);
       pane.moveItemToPane(view, pane.splitRight());
-      expect(signal.aborted).toBe(true);
+      assert.equal(signal.aborted, true);
     } finally {
       opening.resolve();
     }
 
-    expect(await extraction).toBe(false);
-    expect(fs.existsSync(directories[0])).toBe(false);
+    assert.equal(await extraction, false);
+    assert.equal(fs.existsSync(directories[0]), false);
   });
 
   it("keeps the extraction when the opened file replaces its pending archive", async () => {
@@ -238,11 +243,11 @@ describe("archive entry lifetime", () => {
     writeEntry(contents);
     recordExtractionDirectory();
     try {
-      expect(await entry.openFile()).toBe(true);
+      assert.equal(await entry.openFile(), true);
       const opened = pane.getActiveItem();
-      expect(opened.getText()).toBe(contents);
-      expect(fs.readFileSync(opened.getPath(), "utf8")).toBe(contents);
-      expect(pane.getItems()).not.toContain(view);
+      assert.equal(opened.getText(), contents);
+      assert.equal(fs.readFileSync(opened.getPath(), "utf8"), contents);
+      assert.ok(!pane.getItems().includes(view));
     } finally {
       for (const item of pane.getItems()) {
         if (
@@ -254,14 +259,14 @@ describe("archive entry lifetime", () => {
     }
   });
 
-  it("rejects direct actions on destroyed entries", async () => {
+  it("rejects direct actions on destroyed entries", async (t) => {
     const entry = firstFile(view.entries);
-    const read = spyOn(decoder, "pipeFile");
+    const read = t.mock.method(decoder, "pipeFile", () => {});
     entry.destroy();
-    expect(await entry.openFile()).toBe(false);
+    assert.equal(await entry.openFile(), false);
     entry.select();
-    expect(read).not.toHaveBeenCalled();
-    expect(view.selectedFile).not.toBe(entry);
+    assert.equal(read.mock.callCount(), 0);
+    assert.notEqual(view.selectedFile, entry);
   });
 
   it("retargets descendant extraction and icon paths when the archive moves", async () => {
@@ -269,13 +274,13 @@ describe("archive entry lifetime", () => {
     const nextPath = path.join(path.dirname(fixture), "renamed.tar");
     const directory = view.entries[0];
     directory.setArchivePath(nextPath);
-    expect(entry.archivePath).toBe(nextPath);
-    expect(entry.name.dataset.path).toBe(path.join(nextPath, entry.entry.getPath()));
-    expect(directory.entrySpan.dataset.path).toBe(path.join(nextPath, directory.entry.getPath()));
+    assert.equal(entry.archivePath, nextPath);
+    assert.equal(entry.name.dataset.path, path.join(nextPath, entry.entry.getPath()));
+    assert.equal(directory.entrySpan.dataset.path, path.join(nextPath, directory.entry.getPath()));
     directory.setArchivePath(fixture);
   });
 
-  it("disposes a partially constructed directory and its completed children", () => {
+  it("disposes a partially constructed directory and its completed children", (t) => {
     const make = (name, directory = false, children = []) => ({
       children,
       getName: () => name,
@@ -284,12 +289,12 @@ describe("archive entry lifetime", () => {
     });
     const disposed = [];
     let count = 0;
-    spyOn(lumine.icons, "applyTo").and.callFake(() => {
+    t.mock.method(lumine.icons, "applyTo", () => {
       if (++count === 3) throw new Error("Cannot construct third icon");
       const index = count;
       return { dispose: () => disposed.push(index) };
     });
-    expect(
+    assert.throws(
       () =>
         new DirectoryView(
           view,
@@ -297,7 +302,8 @@ describe("archive entry lifetime", () => {
           fixture,
           make("folder", true, [make("one.txt"), make("two.txt")]),
         ),
-    ).toThrowError("Cannot construct third icon");
-    expect(disposed.sort()).toEqual([1, 2]);
+      { message: "Cannot construct third icon" },
+    );
+    assert.deepEqual(disposed.sort(), [1, 2]);
   });
 });

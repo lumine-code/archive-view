@@ -1,3 +1,5 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 
 describe("Archive View lightweight startup", () => {
@@ -31,7 +33,7 @@ global.lumine = { workspace: {
   addPathOpener(value) { opener = value; return new Disposable(); },
   getPaneItems: () => { throw new Error("Inactive archive views must not scan unrelated panes"); }
 } };
-const main = require(${JSON.stringify(require.resolve("../lib/archive-editor"))});
+const main = require(${JSON.stringify(require.resolve("../../lib/archive-editor"))});
 main.activate();
 const connection = main.consumeStatusBar({
   observeWindows(create) { return create({}, context); }
@@ -43,7 +45,7 @@ assert.equal(opener.canOpen("test.zip"), true);
 assert.equal(opener.canOpen("test.txt"), false);
 connection.dispose();
 main.deactivate();
-for (const filename of ${JSON.stringify(["../lib/archive-editor-view.jsx", "../lib/status.js", "../lib/archive.js"].map((file) => require.resolve(file)))}) {
+for (const filename of ${JSON.stringify(["../../lib/archive-editor-view.jsx", "../../lib/status.js", "../../lib/archive.js"].map((file) => require.resolve(file)))}) {
   assert.equal(require.cache[filename], undefined, filename + " loaded before opening an archive");
 }
 `;
@@ -53,8 +55,6 @@ for (const filename of ${JSON.stringify(["../lib/archive-editor-view.jsx", "../l
       timeout: 15000,
       windowsHide: true,
     });
-    expect(result.status)
-      .withContext(result.stderr || result.error?.message)
-      .toBe(0);
+    assert.equal(result.status, 0, result.stderr || result.error?.message);
   });
 });

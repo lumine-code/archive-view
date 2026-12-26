@@ -1,15 +1,17 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("path");
 
 describe("ArchiveEditor", () => {
-  const tarPath = path.join(__dirname, "fixtures", "nested.tar");
+  const tarPath = path.join(__dirname, "../../spec", "fixtures", "nested.tar");
   let ArchiveEditor, ArchiveEditorView;
 
   // Don't log during specs
-  beforeEach(async () => {
-    spyOn(console, "warn");
+  beforeEach(async (testContext) => {
+    testContext.mock.method(console, "warn", () => {});
     const pack = await lumine.packages.activatePackage("archive-view");
     ArchiveEditor = pack.mainModule;
-    ArchiveEditorView = require("../lib/archive-editor-view");
+    ArchiveEditorView = require("../../lib/archive-editor-view");
   });
 
   describe(".deserialize", () => {
@@ -19,11 +21,11 @@ describe("ArchiveEditor", () => {
       editor1.destroy();
 
       const editor2 = ArchiveEditor.deserialize(state);
-      expect(editor2).toBeDefined();
+      assert.notEqual(editor2, undefined);
       editor2.destroy();
 
       state.path = "bogus";
-      expect(ArchiveEditor.deserialize(state)).toBeUndefined();
+      assert.equal(ArchiveEditor.deserialize(state), undefined);
     });
   });
 
@@ -32,16 +34,16 @@ describe("ArchiveEditor", () => {
       const getArchiveEditorViews = () => {
         return lumine.workspace.getPaneItems().filter((item) => item instanceof ArchiveEditorView);
       };
-      await lumine.workspace.open(path.join(__dirname, "fixtures", "nested.tar"));
-      await lumine.workspace.open(path.join(__dirname, "fixtures", "invalid.zip"));
+      await lumine.workspace.open(path.join(__dirname, "../../spec", "fixtures", "nested.tar"));
+      await lumine.workspace.open(path.join(__dirname, "../../spec", "fixtures", "invalid.zip"));
       await lumine.workspace.open();
-      expect(getArchiveEditorViews().length).toBe(2);
+      assert.equal(getArchiveEditorViews().length, 2);
 
       await lumine.packages.deactivatePackage("archive-view");
-      expect(getArchiveEditorViews().length).toBe(0);
+      assert.equal(getArchiveEditorViews().length, 0);
 
-      await lumine.workspace.open(path.join(__dirname, "fixtures", "nested.tar"));
-      expect(getArchiveEditorViews().length).toBe(0);
+      await lumine.workspace.open(path.join(__dirname, "../../spec", "fixtures", "nested.tar"));
+      assert.equal(getArchiveEditorViews().length, 0);
     });
   });
 });
