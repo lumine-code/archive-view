@@ -94,6 +94,7 @@ describe("ArchiveEditorView", () => {
       file.setAttribute("data-context-menu-hover", "");
       directory.setAttribute("data-context-menu-hover", "");
       assert.equal(getComputedStyle(file, "::before").content, '""');
+      assert.equal(getComputedStyle(file.querySelector(".file")).position, "relative");
       assert.equal(getComputedStyle(header, "::after").content, "none");
       file.removeAttribute("data-context-menu-hover");
 
