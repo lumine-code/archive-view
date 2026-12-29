@@ -148,6 +148,47 @@ describe("large archive listings", () => {
     }
   });
 
+  it("copies both offsets without measuring every name twice, even before attachment", async (t) => {
+    const view = open(rows());
+    await waitForFrames(() => view.element.scrollWidth > view.element.clientWidth + 100);
+    view.element.scrollLeft = 100;
+    view.element.scrollTop = 500;
+    const widths = t.mock.method(ArchiveRows.prototype, "prepareWidths");
+    const copy = view.copy();
+    views.push(copy);
+    assert.equal(widths.mock.callCount(), 1);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    assert.equal(copy.captureViewState().scrollLeft, 100);
+    assert.equal(copy.captureViewState().scrollTop, 500);
+    lumine.workspace.getActivePane().activateItem(copy);
+    await waitForFrames(() => copy.element.scrollLeft === 100 && copy.element.scrollTop === 500);
+    assert.equal(widths.mock.callCount(), 1);
+  });
+
+  it("reports all files without traversing the archive again on each metadata request", (t) => {
+    const view = open([folder("parent", [folder("nested", rows())])]);
+    const folders = view.entries[0].constructor;
+    const walk = t.mock.method(folders, "walk");
+    const counts = () => view.getMetadata()[0].rows.map((row) => row.value);
+    for (let i = 0; i < 10; i++) assert.deepEqual(counts(), [500, 2]);
+    assert.equal(walk.mock.callCount(), 0);
+    view.createTreeEntries([file("one.txt")]);
+    walk.mock.resetCalls();
+    assert.deepEqual(counts(), [1, 0]);
+    assert.equal(walk.mock.callCount(), 0);
+  });
+
+  it("preserves a newer scroll made before restoring a copy", async () => {
+    const view = open(rows());
+    view.element.scrollTop = 500;
+    const copy = view.copy();
+    views.push(copy);
+    lumine.workspace.getActivePane().activateItem(copy);
+    copy.element.scrollTop = 100;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    assert.equal(copy.element.scrollTop, 100);
+  });
+
   it("releases an old window and ignores clicks on recycled rows", async (t) => {
     const view = open(rows());
     const first = view.entries[1],

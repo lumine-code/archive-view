@@ -52,6 +52,18 @@ describe("Archive keyboard navigation through collapsed branches", () => {
     assert.equal(view.selectedFile?.entry.getName(), "fa.txt");
     assert.equal(view.selectedFile?.element.closest(".collapsed"), null);
   });
+  it("does not focus or open the previously selected file inside a folded directory", async (t) => {
+    await lumine.commands.dispatch(view.element, "core:move-down");
+    const selected = view.selectedFile;
+    const open = t.mock.method(selected, "openFile", () => {});
+    collapse("d1");
+    assert.equal(view.focusSelectedFile(), false);
+    await lumine.commands.dispatch(view.element, "core:confirm");
+    assert.equal(open.mock.callCount(), 0);
+    assert.equal(view.selectedFile, selected);
+    await lumine.commands.dispatch(view.element, "core:move-down");
+    assert.equal(view.selectedFile.entry.getName(), "fa.txt");
+  });
   it("keeps ordinary expanded traversal in document order", async () => {
     await lumine.commands.dispatch(view.element, "core:move-down");
     assert.equal(view.selectedFile?.entry.getName(), "f1.txt");
