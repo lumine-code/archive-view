@@ -549,7 +549,7 @@ module.exports = class ArchiveEditorView {
       if (error.name !== "AbortError" && !request.controller.signal.aborted && !this.destroyed) {
         lumine.notifications.addError("Unable to open archive", {
           detail: error.message,
-          dismissable: true,
+          persistent: true,
         });
       }
       throw error;
