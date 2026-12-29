@@ -259,9 +259,9 @@ describe("Archive pending item reuse", () => {
 
     const reused = await workspace.open(zipPath, { pending: true, pane });
 
-    assert.equal(reused, view);
-    assert.equal(view.element, element);
-    assert.equal(view.refs.tree, tree);
+    assert.ok(reused === view, "the preview keeps its outer view");
+    assert.ok(view.element === element, "the preview keeps its host element");
+    assert.ok(view.refs.tree === tree, "the preview keeps the tree");
     assert.notDeepEqual(view.entries, oldEntries);
     assert.equal(
       oldEntries.every((entry) => entry.element.parentNode === null),
@@ -279,33 +279,37 @@ describe("Archive pending item reuse", () => {
     assert.notEqual(view.file, oldFile);
     await oldFile.closed;
     assert.equal(oldFile.isDisposed, true);
-    assert.equal(pane.getPendingItem(), view);
+    assert.ok(pane.getPendingItem() === view, "the replacement remains pending");
     assert.deepEqual(paths, [zipPath]);
     assert.deepEqual(titles, ["different.zip"]);
-    assert.deepEqual(changes, [{ item: view, pane, oldURI: firstPath, newURI: zipPath }]);
+    assert.equal(changes.length, 1);
+    assert.ok(changes[0].item === view && changes[0].pane === pane, "URI change owner");
+    assert.equal(changes[0].oldURI, firstPath);
+    assert.equal(changes[0].newURI, zipPath);
     assert.ok(
-      opened.mock.calls.some((call) =>
-        require("node:util").isDeepStrictEqual(call.arguments, [
-          {
-            uri: zipPath,
-            pane,
-            item: view,
-            index: pane.getItems().indexOf(view),
-          },
-        ]),
+      opened.mock.calls.some(
+        ({ arguments: [event] }) =>
+          event.uri === zipPath &&
+          event.pane === pane &&
+          event.item === view &&
+          event.index === pane.getItems().indexOf(view),
       ),
+      "the open event identifies the reused tab",
     );
-    assert.ok(workspace.destroyedItemURIs.includes(firstPath));
     subscription.dispose();
     openedSubscription.dispose();
     pathSubscription.dispose();
     titleSubscription.dispose();
+    const open = t.mock.method(workspace, "open", async () => undefined);
+    await workspace.reopenItem();
+    assert.equal(open.mock.callCount(), 1);
+    assert.equal(open.mock.calls[0].arguments[0], firstPath);
   });
 
   it("allows the previous archive URI to be reopened from closed-item history", async () => {
     await workspace.open(zipPath, { pending: true, pane });
     const reopened = await workspace.reopenItem();
-    assert.notEqual(reopened, view);
+    assert.ok(reopened !== view, "reopening the old URI must not reuse the new preview");
     assert.equal(reopened instanceof ArchiveEditorView, true);
     assert.equal(reopened.getPath(), firstPath);
     await reopened.refresh();
@@ -467,7 +471,10 @@ describe("Archive pending item reuse", () => {
       watchers.filter((handle) => handle.path === secondPath).every((handle) => handle.isDisposed),
       true,
     );
-    assert.ok(!workspace.destroyedItemURIs.includes(firstPath));
+    // A failed listing did not replace the preview. Reopen must not retry it.
+    const open = mocks.method(workspace, "open", async () => undefined);
+    await workspace.reopenItem();
+    assert.equal(open.mock.callCount(), 0);
   });
 
   it("retains the previous archive when the requested file is missing", async () => {
