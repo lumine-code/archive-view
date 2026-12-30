@@ -56,7 +56,7 @@
     }
   },
   "dependencies": {
-    "@lumine-code/etch": "github:lumine-code/etch#d52f792feb979710065c718a25ddbf8006d349c2",
+    "@lumine-code/etch": "github:lumine-code/etch#fe98a8fde74ce6a0e4b2f18705d45210f9cdaec3",
     "@lumine-code/ls-archive": "github:lumine-code/ls-archive#328326126e5474fdedcbc7852c8f33292adb6a4f"
   },
   "devDependencies": {
