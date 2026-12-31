@@ -45,7 +45,7 @@ assert.equal(opener.canOpen("test.zip"), true);
 assert.equal(opener.canOpen("test.txt"), false);
 connection.dispose();
 main.deactivate();
-for (const filename of ${JSON.stringify(["../../lib/archive-editor-view.jsx", "../../lib/status.js", "../../lib/archive.js"].map((file) => require.resolve(file)))}) {
+for (const filename of ${JSON.stringify(["../../lib/archive-editor-view.js", "../../lib/status.js", "../../lib/archive.js"].map((file) => require.resolve(file)))}) {
   assert.equal(require.cache[filename], undefined, filename + " loaded before opening an archive");
 }
 `;
